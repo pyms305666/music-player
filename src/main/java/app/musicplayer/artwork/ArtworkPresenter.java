@@ -1,5 +1,6 @@
 package app.musicplayer.artwork;
 
+import app.musicplayer.util.ArtworkUrlNormalizer;
 import app.musicplayer.util.LatestRequest;
 
 import javafx.application.Platform;
@@ -58,12 +59,18 @@ public final class ArtworkPresenter implements AutoCloseable {
     public void show(String source) {
         if (closed) return;
         observeWindow();
+        String normalizedSource =
+                source != null && ArtworkUrlNormalizer.isValid(source)
+                        ? ArtworkUrlNormalizer.normalize(source)
+                        : source;
         int[] size = decodeSize(view.getFitWidth(), view.getFitHeight(), outputScale());
         String key =
-                source == null || source.isBlank() ? null : source + "\n" + size[0] + "x" + size[1];
+                normalizedSource == null || normalizedSource.isBlank()
+                        ? null
+                        : normalizedSource + "\n" + size[0] + "x" + size[1];
         if (Objects.equals(key, currentKey)) return;
-        boolean sourceChanged = !Objects.equals(source, currentSource);
-        currentSource = source;
+        boolean sourceChanged = !Objects.equals(normalizedSource, currentSource);
+        currentSource = normalizedSource;
         currentKey = key;
         currentSize = size;
         if (sourceChanged) {
@@ -74,8 +81,8 @@ public final class ArtworkPresenter implements AutoCloseable {
             }
         }
         decode.close();
-        display(null);
         if (closed || key == null) {
+            display(null);
             Platform.runLater(
                     () -> {
                         if (onColorExtracted != null) {
@@ -105,26 +112,28 @@ public final class ArtworkPresenter implements AutoCloseable {
             load(key, resolvedSource, size);
             return;
         }
-        if (service.isRemoteUrl(source)) {
+        if (service.isRemoteUrl(normalizedSource)) {
             if (request != null) return;
-            request = service.acquire(source);
+            String remoteUrl = normalizedSource;
+            request = service.acquire(remoteUrl);
             request.result()
                     .thenAccept(
                             path ->
                                     Platform.runLater(
                                             () -> {
                                                 if (!closed
-                                                        && Objects.equals(source, currentSource)) {
+                                                        && Objects.equals(remoteUrl, currentSource)) {
                                                     if (path != null) {
                                                         resolvedSource = path.toUri().toString();
                                                         load(currentKey, resolvedSource, currentSize);
-                                                    } else if (onColorExtracted != null) {
+                                                    } else if (view.getImage() == null
+                                                            && onColorExtracted != null) {
                                                         onColorExtracted.accept(
                                                                 DominantColorExtractor.extractPalette(null));
                                                     }
                                                 }
                                             }));
-        } else load(key, source, size);
+        } else load(key, normalizedSource, size);
     }
 
     /** 加载当前组件需要的文件、歌单或界面数据，并返回结果。 */

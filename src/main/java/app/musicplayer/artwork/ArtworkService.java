@@ -1,6 +1,7 @@
 package app.musicplayer.artwork;
 
 import app.musicplayer.cache.GeneratedFileCache;
+import app.musicplayer.util.ArtworkUrlNormalizer;
 import app.musicplayer.util.Hashing;
 import app.musicplayer.util.LatestRequest;
 
@@ -103,26 +104,25 @@ public final class ArtworkService implements AutoCloseable {
                         .build();
     }
 
-    /** 检查封面地址是否属于可下载的网络资源。 */
+    /** 检查封面地址是否属于可下载的有效网络资源。 */
     public boolean isRemoteUrl(String source) {
-        if (source == null) {
-            return false;
-        }
-        String lower = source.toLowerCase(Locale.ROOT);
-        return lower.startsWith("http://") || lower.startsWith("https://");
+        return ArtworkUrlNormalizer.isValid(source);
     }
 
     /** 根据封面地址取得对应的本地缓存位置。 */
     public Path cachedPath(String url) {
-        return cacheDir.resolve(Hashing.sha1(url) + extension(url));
+        String normalized = ArtworkUrlNormalizer.normalize(url);
+        String key = normalized != null ? normalized : (url == null ? "" : url);
+        return cacheDir.resolve(Hashing.sha1(key) + extension(key));
     }
 
     /** 下载远程封面并保存到受管理缓存目录，返回本地文件路径。 */
     public CompletableFuture<Path> cache(String url) {
-        if (!isRemoteUrl(url)) {
+        String normalized = ArtworkUrlNormalizer.normalize(url);
+        if (normalized == null) {
             return CompletableFuture.completedFuture(null);
         }
-        Request request = acquire(url);
+        Request request = acquire(normalized);
         request.result().whenComplete((path, error) -> request.close());
         return request.result();
     }
@@ -130,15 +130,17 @@ public final class ArtworkService implements AutoCloseable {
     /** 取得可释放的资源句柄，在使用期间保护相关缓存文件。 */
     public synchronized Request acquire(String url) {
         if (closed) throw new IllegalStateException("Artwork service is closed");
-        if (!isRemoteUrl(url)) throw new IllegalArgumentException("Remote artwork URL required");
-        var lease = diskCache.acquire(cachedPath(url));
-        Download download = downloads.get(url);
+        String normalized = ArtworkUrlNormalizer.normalize(url);
+        if (normalized == null) throw new IllegalArgumentException("Remote artwork URL required");
+        var lease = diskCache.acquire(cachedPath(normalized));
+        Download download = downloads.get(normalized);
         if (download == null) {
             download = new Download();
-            downloads.put(url, download);
-            download.result = download.work.submit(executor, () -> download(url, cachedPath(url)));
+            downloads.put(normalized, download);
+            download.result =
+                    download.work.submit(executor, () -> download(normalized, cachedPath(normalized)));
         }
-        return new Request(url, download, lease);
+        return new Request(normalized, download, lease);
     }
 
     /** 启动或执行下载，接通传输进度、文件发布与完成处理。 */

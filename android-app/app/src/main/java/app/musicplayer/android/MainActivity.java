@@ -22,7 +22,9 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.text.TextUtils;
+import android.view.LayoutInflater;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.animation.LinearInterpolator;
 import android.view.inputmethod.EditorInfo;
 import android.widget.ArrayAdapter;
@@ -31,6 +33,7 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.Spinner;
@@ -39,8 +42,10 @@ import android.widget.TextView;
 import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
@@ -65,12 +70,16 @@ import app.musicplayer.android.ui.LocalTrackList;
 import app.musicplayer.android.ui.OnlineTrackAdapter;
 import app.musicplayer.android.ui.TrackAdapter;
 import app.musicplayer.android.ui.VerticalVolumeView;
+import app.musicplayer.lyrics.LyricsMatching;
 import app.musicplayer.model.Lyrics;
+import app.musicplayer.model.OnlineLyricsResult;
 import app.musicplayer.model.OnlineTrackInfo;
 import app.musicplayer.model.PlayMode;
 import app.musicplayer.online.OnlineMusicSearchService;
 import app.musicplayer.playlist.PlaylistSort;
 import app.musicplayer.playlist.SortDirection;
+import app.musicplayer.util.ArtworkUrlNormalizer;
+import app.musicplayer.util.JsonSupport;
 
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.DataSource;
@@ -91,6 +100,7 @@ import java.util.Locale;
 import java.util.Random;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.atomic.AtomicLong;
 
 /** Android 主页面与生命周期。绑定资源布局，连接播放服务，处理曲库列表、权限、在线操作及页面切换，委托歌词和下载保存组件。 */
 public final class MainActivity extends AppCompatActivity {
@@ -158,6 +168,7 @@ public final class MainActivity extends AppCompatActivity {
     private ImageButton modeButton;
     private ImageButton volumeButton;
     private ImageButton muteButton;
+    private ImageButton selectLyricsButton;
     private ImageButton refreshButton;
     private ObjectAnimator refreshSpin;
     private int previewRequestId;
@@ -191,6 +202,7 @@ public final class MainActivity extends AppCompatActivity {
                 new AndroidLyricsController(
                         database,
                         lyricsService::searchOnlineAsync,
+                        lyricsService::findArtworkAsync,
                         libraryExecutor,
                         this::runOnUiThread,
                         () -> player == null ? 0 : player.getDuration(),
@@ -246,6 +258,7 @@ public final class MainActivity extends AppCompatActivity {
         modeButton = findViewById(R.id.modeButton);
         volumeButton = findViewById(R.id.volumeButton);
         muteButton = findViewById(R.id.muteButton);
+        selectLyricsButton = findViewById(R.id.selectLyricsButton);
         refreshButton = findViewById(R.id.refreshLyricsButton);
         removeButton = findViewById(R.id.removeButton);
         bottomNavigation = findViewById(R.id.bottomNavigation);
@@ -378,6 +391,7 @@ public final class MainActivity extends AppCompatActivity {
         volumeButton.setOnClickListener(view -> toggleVolumeDrawer());
         muteButton.setOnClickListener(view -> toggleMute());
         volumeScrim.setOnClickListener(view -> hideVolumeDrawer(true));
+        selectLyricsButton.setOnClickListener(view -> openLyricsPicker());
         refreshButton.setOnClickListener(view -> forceRefreshLyrics());
         refreshSpin = ObjectAnimator.ofFloat(refreshButton, View.ROTATION, 0f, 360f);
         refreshSpin.setDuration(900);
@@ -820,6 +834,93 @@ public final class MainActivity extends AppCompatActivity {
         lyricsController.refresh(currentTrack);
     }
 
+    /** 打开多渠道歌词版本选择弹窗，允许用户切换粤语、国语、外语或现场版歌词。 */
+    private void openLyricsPicker() {
+        TrackEntry target = currentTrack;
+        if (target == null) {
+            showStatus("请先播放歌曲再选择歌词");
+            return;
+        }
+        View view = LayoutInflater.from(this).inflate(R.layout.dialog_lyrics_picker, null);
+        EditText queryInput = view.findViewById(R.id.lyricsPickerQuery);
+        Button searchBtn = view.findViewById(R.id.lyricsPickerSearchButton);
+        ProgressBar progressBar = view.findViewById(R.id.lyricsPickerProgress);
+        TextView statusView = view.findViewById(R.id.lyricsPickerStatus);
+        RecyclerView recyclerView = view.findViewById(R.id.lyricsPickerList);
+        recyclerView.setLayoutManager(new LinearLayoutManager(this));
+        queryInput.setText(JsonSupport.queryText(target.track()));
+
+        AlertDialog dialog =
+                new MaterialAlertDialogBuilder(this)
+                        .setTitle(R.string.lyrics_picker_title)
+                        .setView(view)
+                        .setNegativeButton(R.string.cancel, null)
+                        .create();
+
+        LyricsCandidateAdapter adapter =
+                new LyricsCandidateAdapter(
+                        candidate -> {
+                            lyricsController.applyCandidate(target, candidate);
+                            dialog.dismiss();
+                        });
+        recyclerView.setAdapter(adapter);
+
+        AtomicLong generation = new AtomicLong();
+        Runnable triggerSearch =
+                () -> {
+                    long requestId = generation.incrementAndGet();
+                    String query = queryInput.getText().toString();
+                    progressBar.setVisibility(View.VISIBLE);
+                    searchBtn.setEnabled(false);
+                    statusView.setText(R.string.lyrics_picker_searching);
+                    long dur = player == null ? 0L : Math.max(0L, player.getDuration());
+                    lyricsService
+                            .searchCandidatesAsync(target.track(), dur, query)
+                            .whenComplete(
+                                    (results, error) ->
+                                            runOnUiThread(
+                                                    () -> {
+                                                        if (isDestroyed()
+                                                                || !dialog.isShowing()
+                                                                || generation.get() != requestId) {
+                                                            return;
+                                                        }
+                                                        progressBar.setVisibility(View.GONE);
+                                                        searchBtn.setEnabled(true);
+                                                        if (error != null || results == null) {
+                                                            adapter.submit(List.of());
+                                                            statusView.setText(
+                                                                    R.string.lyrics_picker_failed);
+                                                            return;
+                                                        }
+                                                        adapter.submit(results);
+                                                        if (results.isEmpty()) {
+                                                            statusView.setText(
+                                                                    R.string.lyrics_picker_empty);
+                                                        } else {
+                                                            statusView.setText(
+                                                                    getString(
+                                                                            R.string
+                                                                                    .lyrics_picker_count,
+                                                                            results.size()));
+                                                        }
+                                                    }));
+                };
+
+        searchBtn.setOnClickListener(v -> triggerSearch.run());
+        queryInput.setOnEditorActionListener(
+                (v, actionId, event) -> {
+                    if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+                        triggerSearch.run();
+                        return true;
+                    }
+                    return false;
+                });
+
+        dialog.show();
+        triggerSearch.run();
+    }
+
     /** 同步歌词刷新按钮、透明度及旋转动画。 */
     private void setRefreshLoading(boolean loading) {
         refreshButton.setEnabled(!loading);
@@ -867,23 +968,36 @@ public final class MainActivity extends AppCompatActivity {
                                         }));
     }
 
-    /** 加载指定封面，空地址或失败时使用现有占位规则，并按封面主色驱动背景流光。 */
+    /** 加载指定封面，空地址或失败时保留现有有效封面，并按封面主色驱动背景流光。 */
     private void loadArtwork(Object source) {
+        Object resolvedSource = source;
+        if (source instanceof String rawUrl) {
+            String normalized = ArtworkUrlNormalizer.normalize(rawUrl);
+            if (normalized == null) {
+                return;
+            }
+            resolvedSource = normalized;
+        }
+        Drawable existingDrawable = artworkView.getDrawable();
+        boolean preserveExisting = resolvedSource instanceof String && existingDrawable != null;
         artworkView.setPadding(0, 0, 0, 0);
         ImageViewCompat.setImageTintList(artworkView, null);
-        Glide.with(this)
-                .load(source)
-                .centerCrop()
-                .listener(
+        var request = Glide.with(this).load(resolvedSource).centerCrop();
+        if (preserveExisting) {
+            request = request.placeholder(existingDrawable).error(existingDrawable);
+        }
+        request.listener(
                         new RequestListener<Drawable>() {
-                            /** 加载失败时恢复默认幽蓝流光；返回 false 让 Glide 继续走占位流程。 */
+                            /** 加载失败时仅在原本无图时恢复默认幽蓝流光，避免覆盖内嵌封面。 */
                             @Override
                             public boolean onLoadFailed(
                                     @Nullable GlideException exception,
                                     Object model,
                                     Target<Drawable> target,
                                     boolean isFirstResource) {
-                                applyAmbientPalette(defaultPalette());
+                                if (!preserveExisting) {
+                                    applyAmbientPalette(defaultPalette());
+                                }
                                 return false;
                             }
 
@@ -900,7 +1014,9 @@ public final class MainActivity extends AppCompatActivity {
                                                 ? drawable.getBitmap()
                                                 : null;
                                 if (bitmap == null || bitmap.getWidth() <= 0) {
-                                    applyAmbientPalette(defaultPalette());
+                                    if (!preserveExisting) {
+                                        applyAmbientPalette(defaultPalette());
+                                    }
                                     return false;
                                 }
                                 libraryExecutor.execute(
@@ -1475,6 +1591,82 @@ public final class MainActivity extends AppCompatActivity {
         PlaylistRuntime.get(this).workspace.downloads.unlistenPublished(playlistDownloadListener);
         progressHandler.removeCallbacks(progressUpdater);
         super.onStop();
+    }
+
+    /** 候选歌词列表适配器，展示来源、版本信息与前两句歌词预览。 */
+    private static final class LyricsCandidateAdapter
+            extends RecyclerView.Adapter<LyricsCandidateAdapter.Holder> {
+        private final java.util.function.Consumer<OnlineLyricsResult> onPick;
+        private List<OnlineLyricsResult> items = List.of();
+
+        LyricsCandidateAdapter(java.util.function.Consumer<OnlineLyricsResult> onPick) {
+            this.onPick = onPick;
+        }
+
+        void submit(List<OnlineLyricsResult> next) {
+            this.items = next == null ? List.of() : List.copyOf(next);
+            notifyDataSetChanged();
+        }
+
+        @NonNull
+        @Override
+        public Holder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            View row =
+                    LayoutInflater.from(parent.getContext())
+                            .inflate(R.layout.item_lyrics_candidate, parent, false);
+            return new Holder(row);
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull Holder holder, int position) {
+            OnlineLyricsResult item = items.get(position);
+            String provider =
+                    item.providerName().isBlank() ? item.source() : item.providerName();
+            holder.provider.setText(provider);
+            String title = item.trackName().isBlank() ? item.source() : item.trackName();
+            holder.title.setText(
+                    item.artistName().isBlank() ? title : title + " — " + item.artistName());
+            StringBuilder meta = new StringBuilder(item.isTimed() ? "同步" : "纯文本");
+            if (item.hasArtwork()) {
+                meta.append(" · 含封面");
+            }
+            String dur = LyricsMatching.formatDuration(item.durationMillis());
+            if (!dur.isEmpty()) {
+                meta.append(" · ").append(dur);
+            }
+            holder.meta.setText(meta.toString());
+            if (item.albumName().isBlank()) {
+                holder.album.setVisibility(View.GONE);
+            } else {
+                holder.album.setVisibility(View.VISIBLE);
+                holder.album.setText("专辑：" + item.albumName());
+            }
+            holder.preview.setText(
+                    item.previewText().isBlank() ? "（暂无歌词预览）" : item.previewText());
+            holder.itemView.setOnClickListener(v -> onPick.accept(item));
+        }
+
+        @Override
+        public int getItemCount() {
+            return items.size();
+        }
+
+        static final class Holder extends RecyclerView.ViewHolder {
+            final TextView provider;
+            final TextView title;
+            final TextView meta;
+            final TextView album;
+            final TextView preview;
+
+            Holder(@NonNull View itemView) {
+                super(itemView);
+                provider = itemView.findViewById(R.id.candidateProvider);
+                title = itemView.findViewById(R.id.candidateTitle);
+                meta = itemView.findViewById(R.id.candidateMeta);
+                album = itemView.findViewById(R.id.candidateAlbum);
+                preview = itemView.findViewById(R.id.candidatePreview);
+            }
+        }
     }
 
     /** 页面或服务销毁时解除监听并释放自身资源，按顺序结束数据库工作。 */

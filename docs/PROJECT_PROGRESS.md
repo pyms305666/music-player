@@ -1,5 +1,11 @@
 # 项目进度
 
+## 2026-12-13：5.1.3 专辑封面搜索修复与多语种歌词选择
+
+- 专辑封面修复与自愈：网易云改用 `cloudsearch/pc` + Gson 层级解析并兜底 `song/detail`；QQ 音乐迁至 `musicu.fcg` 拼 800×800 封面；酷狗清洗 `{size}` 模板为 `400` 并升级 HTTPS；新增 `ItunesArtworkProvider` 覆盖外语及小语种曲目；修复历史缓存空封面/`{size}` 坏链接并在远程封面下载失败时保留已有内嵌封面。
+- 多语种多版本歌词选择：桌面端与 Android 端均新增「选择歌词版本」按钮与弹窗，并行汇聚网易云、QQ、酷狗、LRCLIB 多条候选（支持原词、双语合并与自定义关键词重搜），切换时同步更新候选封面（无封面时保留原封面）。
+- 升版 5.1.3（versionCode 50103），发布说明见 [docs/release-5.1.3.md](release-5.1.3.md)；从干净提交重建双端产物，推送 `codex/playlist-import` 并等待 CI 通过后以 `scripts/publish-release.ps1` 发布，最终状态以 GitHub Release 与 CI 页面为准。
+
 ## 2026-12-13：5.1.2 桌面端沉浸视觉升级、样式修复与发布
 
 - 桌面端新增 Apple Music 风格全窗口双栏沉浸模式与平滑切换动画、封面主题强调色派生与色板平滑插值（`DominantColorExtractor`）、对称细丝声波条（`SpectrumWaveView`）、曲库当前播放行三柱跳动音浪（`MiniEqualizer`）、矢量 SVG 图标（`UiIcons`）、浮动磨砂状态提示（`ToastOverlay`）、进度条悬停预览气泡与静音按钮。

@@ -120,3 +120,31 @@
     -fx-border-color: #4FA5FF;
     -fx-text-fill: white;
 }
+.lyrics-picker-provider {
+    -fx-background-color: rgba(79, 165, 255, 0.22);
+    -fx-text-fill: #88C4FF;
+    -fx-background-radius: 5px;
+    -fx-padding: 2 6;
+    -fx-font-size: 11px;
+    -fx-font-weight: bold;
+}
+.lyrics-picker-title {
+    -fx-text-fill: #F4F7FB;
+    -fx-font-size: 13px;
+    -fx-font-weight: bold;
+}
+.lyrics-picker-tag {
+    -fx-background-color: rgba(143, 156, 174, 0.16);
+    -fx-text-fill: #B6C2D2;
+    -fx-background-radius: 4px;
+    -fx-padding: 1 5;
+    -fx-font-size: 10px;
+}
+.lyrics-picker-cover-tag {
+    -fx-background-color: rgba(44, 230, 230, 0.16);
+    -fx-text-fill: #2CE6E6;
+}
+.lyrics-picker-preview {
+    -fx-text-fill: #A8B5C6;
+    -fx-font-size: 12px;
+}

@@ -212,6 +212,39 @@ class ArtworkServiceTest {
         }
     }
 
+    /** 验证含 {size} 占位符的地址会被规范化为 400 并成功下载，无效地址被拒绝。 */
+    @Test
+    void normalizesTemplateUrlsAndRejectsInvalidUrls() throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext(
+                "/stdmusic/400/cover.jpg",
+                exchange -> {
+                    try {
+                        exchange.getResponseHeaders().add("Content-Type", "image/jpeg");
+                        exchange.sendResponseHeaders(200, 3);
+                        exchange.getResponseBody().write(new byte[] {7, 8, 9});
+                    } finally {
+                        exchange.close();
+                    }
+                });
+        server.start();
+        try (var service = new ArtworkService(cache)) {
+            assertFalse(service.isRemoteUrl("not a url"));
+            assertNull(service.cache("not a url").get(2, TimeUnit.SECONDS));
+
+            String templateUrl =
+                    "http://127.0.0.1:"
+                            + server.getAddress().getPort()
+                            + "/stdmusic/{size}/cover.jpg";
+            assertTrue(service.isRemoteUrl(templateUrl));
+            Path downloaded = service.cache(templateUrl).get(5, TimeUnit.SECONDS);
+            assertNotNull(downloaded);
+            assertArrayEquals(new byte[] {7, 8, 9}, Files.readAllBytes(downloaded));
+        } finally {
+            server.stop(0);
+        }
+    }
+
     /** 创建或取得本测试使用的可控 HTTP 服务。 */
     private HttpServer server(byte[] bytes) throws Exception {
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);

@@ -24,6 +24,7 @@ import app.musicplayer.playlist.SortDirection;
 import app.musicplayer.playlist.TrackLibraryService;
 import app.musicplayer.ui.AudioFormatBadge;
 import app.musicplayer.ui.DesktopOnlineTasks;
+import app.musicplayer.ui.LyricsPickerDialog;
 import app.musicplayer.ui.MobileViewSwitcher;
 import app.musicplayer.ui.MobileWindowSizer;
 import app.musicplayer.ui.OnlineDrawer;
@@ -1022,6 +1023,8 @@ public final class MusicPlayerApp extends Application {
         Button zoomInButton = createLyricsToolButton("A⁺", "放大字体", () -> changeLyricsFontSize(1.5));
         Button zoomOutButton = createLyricsToolButton("A⁻", "缩小字体", () -> changeLyricsFontSize(-1.5));
         pureLyricsButton = createLyricsToolButton("⤢", "纯歌词模式", this::togglePureLyricsMode);
+        Button selectLyricsButton =
+                createLyricsToolButton("选词", "选择歌词版本（多语言/多版本）", this::openLyricsPicker);
         Button reloadLyricsButton =
                 createLyricsToolButton(
                         "⟳",
@@ -1036,6 +1039,7 @@ public final class MusicPlayerApp extends Application {
             setGraphicOnly(zoomInButton, UiIcons.zoomIn(14), "放大字体");
             setGraphicOnly(zoomOutButton, UiIcons.zoomOut(14), "缩小字体");
             setGraphicOnly(pureLyricsButton, UiIcons.expand(14), "沉浸模式");
+            setGraphicOnly(selectLyricsButton, UiIcons.lyricsPicker(14), "选择歌词版本");
             setGraphicOnly(reloadLyricsButton, UiIcons.reload(14), "重新获取联网歌词");
             setGraphicOnly(spectrumToggleButton, UiIcons.waveform(14), "显示 / 隐藏声波律动");
         }
@@ -1051,9 +1055,11 @@ public final class MusicPlayerApp extends Application {
                                 zoomInButton,
                                 zoomOutButton,
                                 pureLyricsButton,
+                                selectLyricsButton,
                                 spacer)
                         : new HBox(
                                 8,
+                                selectLyricsButton,
                                 reloadLyricsButton,
                                 spectrumToggleButton,
                                 lyricsLockButton,
@@ -1891,6 +1897,45 @@ public final class MusicPlayerApp extends Application {
         java.time.Duration duration =
                 mediaPlayer == null ? null : javaDuration(mediaPlayer.getTotalDuration());
         lyricsController.load(track, duration, manual);
+    }
+
+    /** 打开多渠道歌词版本选择器，允许切换粤语/国语/外语/Live 等不同版本。 */
+    private void openLyricsPicker() {
+        Track target = currentTrack;
+        if (target == null) {
+            statusLabel.setText("请先播放一首歌曲");
+            return;
+        }
+        java.time.Duration duration =
+                mediaPlayer == null ? null : javaDuration(mediaPlayer.getTotalDuration());
+        LyricsPickerDialog.show(
+                primaryStage,
+                target,
+                query -> lyricsService.searchCandidatesAsync(target, duration, query),
+                candidate -> {
+                    if (closing) return;
+                    lyricsController.invalidate();
+                    CompletableFuture.supplyAsync(
+                                    () -> lyricsService.applySelectedCandidate(target, candidate),
+                                    libraryExecutor)
+                            .whenComplete(
+                                    (applied, error) ->
+                                            Platform.runLater(
+                                                    () -> {
+                                                        if (closing || currentTrack != target) {
+                                                            return;
+                                                        }
+                                                        if (error != null || applied == null) {
+                                                            statusLabel.setText("切换歌词失败");
+                                                            return;
+                                                        }
+                                                        showLyrics(applied.lyrics());
+                                                        if (applied.artworkUrl() != null) {
+                                                            showArtwork(applied.artworkUrl());
+                                                        }
+                                                        statusLabel.setText("已切换歌词：" + candidate.source());
+                                                    }));
+                });
     }
 
     /** 取消等待中的歌词重试，保留歌词服务供后续歌曲使用。 */

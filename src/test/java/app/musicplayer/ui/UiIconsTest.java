@@ -35,9 +35,10 @@ class UiIconsTest {
                         UiIcons.sortAscending(14),
                         UiIcons.sortDescending(14),
                         UiIcons.close(14),
-                        UiIcons.waveform(14));
+                        UiIcons.waveform(14),
+                        UiIcons.lyricsPicker(14));
 
-        assertEquals(19, icons.size());
+        assertEquals(20, icons.size());
         for (StackPane box : icons) {
             assertTrue(box.isMouseTransparent());
             assertEquals(1, box.getChildren().size());

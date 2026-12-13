@@ -5,7 +5,9 @@ import app.musicplayer.model.Lyrics;
 import app.musicplayer.model.LyricsLookupResult;
 import app.musicplayer.model.OnlineLyricsResult;
 import app.musicplayer.model.Track;
+import app.musicplayer.util.ArtworkUrlNormalizer;
 import app.musicplayer.util.Hashing;
+import app.musicplayer.util.LatestRequest;
 
 import java.io.IOException;
 import java.net.URI;
@@ -21,18 +23,22 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
-/** 桌面歌词获取与缓存。按本地歌词文件、缓存及在线渠道获取结果，保存原始歌词与封面地址，用 LatestRequest 管理异步查询。 */
+/** 桌面歌词与封面获取、缓存及多版本候选检索服务。自动修复历史空封面或失效模板地址，用 LatestRequest 管理异步查询。 */
 public final class LyricsService implements AutoCloseable {
-    private final app.musicplayer.util.LatestRequest<LyricsLookupResult> requests =
-            new app.musicplayer.util.LatestRequest<>();
+    private static final int CANDIDATES_PER_PROVIDER = 4;
+
+    private final LatestRequest<LyricsLookupResult> requests = new LatestRequest<>();
+    private final LatestRequest<List<OnlineLyricsResult>> candidateRequests = new LatestRequest<>();
     private final MusicDatabase database;
     private final Path lyricsCacheDir;
+    private final OnlineLyricsCoordinator coordinator;
     private final ThreadLocal<Long> lookupDeadline = new ThreadLocal<>();
     private final HttpClient httpClient =
             HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8)).build();
@@ -44,13 +50,14 @@ public final class LyricsService implements AutoCloseable {
                         thread.setDaemon(true);
                         return thread;
                     });
-    private final List<OnlineLyricsProvider> onlineProviders =
-            List.of(
-                    // 优先查能同时给出歌词和封面图的中文音乐站，再回退到原来的 LRCLIB。
-                    new NeteaseMusicProvider(),
-                    new QqMusicProvider(),
-                    new KugouMusicProvider(),
-                    new LrclibLyricsProvider());
+    private final ExecutorService candidatePool =
+            Executors.newFixedThreadPool(
+                    4,
+                    runnable -> {
+                        Thread thread = new Thread(runnable, "lyrics-candidates");
+                        thread.setDaemon(true);
+                        return thread;
+                    });
 
     /** 桌面端用 java.net.http 实现 LyricsHttp；Android 端注入 CrawlerSession 实现。 */
     private final LyricsHttp lyricsHttp =
@@ -63,9 +70,10 @@ public final class LyricsService implements AutoCloseable {
                             limit == null
                                     ? TimeUnit.SECONDS.toNanos(12)
                                     : limit - System.nanoTime();
-                    if (remaining <= 0)
+                    if (remaining <= 0) {
                         throw new java.util.concurrent.TimeoutException(
                                 "Lyrics lookup deadline expired");
+                    }
                     HttpRequest request =
                             HttpRequest.newBuilder(URI.create(url))
                                     .timeout(
@@ -94,45 +102,103 @@ public final class LyricsService implements AutoCloseable {
                 }
             };
 
-    /** 初始化本类型的状态和依赖；生命周期与资源归属见类型说明。 */
+    /** 初始化桌面歌词服务，使用默认四渠道歌词查询与 iTunes 封面兜底。 */
     public LyricsService(MusicDatabase database, Path lyricsCacheDir) {
+        this(database, lyricsCacheDir, new OnlineLyricsCoordinator());
+    }
+
+    /** 允许测试注入可控协调器，离线验证缓存自愈与候选应用逻辑。 */
+    LyricsService(
+            MusicDatabase database, Path lyricsCacheDir, OnlineLyricsCoordinator coordinator) {
         this.database = database;
         this.lyricsCacheDir = lyricsCacheDir;
+        this.coordinator = Objects.requireNonNull(coordinator);
         try {
             Files.createDirectories(lyricsCacheDir);
         } catch (IOException ignored) {
         }
     }
 
-    /** 按桌面本地文件、缓存及在线规则取得歌词，异步返回结果。 */
+    /** 按桌面本地文件、缓存及在线规则取得歌词与封面，并对缺失或失效封面进行后台补全。 */
     public CompletableFuture<LyricsLookupResult> findLyrics(Track track, Duration duration) {
         return requests.submit(
                 executor,
                 () -> {
                     var cached = database.loadLyricsLookup(track);
-                    if (cached.isPresent()) return cached.get();
+                    if (cached.isPresent()) {
+                        LyricsLookupResult entry = cached.get();
+                        String normalizedArtwork = ArtworkUrlNormalizer.normalize(entry.artworkUrl());
+                        if (normalizedArtwork != null) {
+                            if (!normalizedArtwork.equals(entry.artworkUrl())) {
+                                database.saveLyrics(track, entry.lyrics(), normalizedArtwork);
+                            }
+                            return new LyricsLookupResult(entry.lyrics(), normalizedArtwork);
+                        }
+                        String healedArtwork = healArtwork(track);
+                        if (healedArtwork != null) {
+                            database.saveLyrics(track, entry.lyrics(), healedArtwork);
+                        }
+                        return new LyricsLookupResult(entry.lyrics(), healedArtwork);
+                    }
                     Optional<Lyrics> local = readLocalLyrics(track);
-                    if (local.isEmpty()) local = readCachedLyrics(track);
+                    if (local.isEmpty()) {
+                        local = readCachedLyrics(track);
+                    }
                     if (local.isPresent()) {
-                        database.saveLyrics(track, local.get());
-                        return LyricsLookupResult.lyricsOnly(local.get());
+                        Lyrics lyrics = local.get();
+                        String artworkUrl = healArtwork(track);
+                        database.saveLyrics(track, lyrics, artworkUrl);
+                        return new LyricsLookupResult(lyrics, artworkUrl);
                     }
                     return lookupAndCache(track, duration);
                 });
     }
 
-    /** 在后台查询在线歌词，使用异步结果通知调用者。 */
+    /** 在后台跳过缓存重新查询在线歌词与封面。 */
     public CompletableFuture<LyricsLookupResult> searchOnlineAsync(Track track, Duration duration) {
         return requests.submit(executor, () -> lookupAndCache(track, duration));
+    }
+
+    /** 并行检索多渠道多版本候选歌词，供用户选择粤语/国语/外语/Live 等不同版本。 */
+    public CompletableFuture<List<OnlineLyricsResult>> searchCandidatesAsync(
+            Track track, Duration duration, String customQuery) {
+        return candidateRequests.submit(
+                executor,
+                () -> {
+                    lookupDeadline.set(System.nanoTime() + TimeUnit.SECONDS.toNanos(12));
+                    try {
+                        return coordinator.searchAllCandidates(
+                                track,
+                                duration,
+                                customQuery,
+                                CANDIDATES_PER_PROVIDER,
+                                lyricsHttp,
+                                candidatePool);
+                    } finally {
+                        lookupDeadline.remove();
+                    }
+                });
+    }
+
+    /** 应用用户选中的歌词版本并持久化到数据库与文件缓存（若候选无封面则保留原封面）。 */
+    public LyricsLookupResult applySelectedCandidate(Track track, OnlineLyricsResult candidate) {
+        Objects.requireNonNull(track, "track");
+        Objects.requireNonNull(candidate, "candidate");
+        Lyrics lyrics = LrcParser.parse("联网歌词：" + candidate.source(), candidate.rawLyrics());
+        String artworkUrl = candidate.normalizedArtworkUrl();
+        database.saveLyrics(track, lyrics, artworkUrl);
+        saveCachedLyrics(track, lyrics);
+        return new LyricsLookupResult(lyrics, artworkUrl);
     }
 
     /** 查询在线歌词并把有效结果保存到缓存。 */
     private LyricsLookupResult lookupAndCache(Track track, Duration duration) {
         lookupDeadline.set(System.nanoTime() + TimeUnit.SECONDS.toNanos(15));
         try {
-            Optional<LyricsLookupResult> result = searchOnline(track, duration);
-            if (Thread.currentThread().isInterrupted())
+            Optional<LyricsLookupResult> result = coordinator.searchBest(track, duration, lyricsHttp);
+            if (Thread.currentThread().isInterrupted()) {
                 throw new java.util.concurrent.CancellationException();
+            }
             result.ifPresent(
                     found -> {
                         database.saveLyrics(track, found.lyrics(), found.artworkUrl());
@@ -140,6 +206,20 @@ public final class LyricsService implements AutoCloseable {
                     });
             return result.orElseGet(
                     () -> LyricsLookupResult.lyricsOnly(Lyrics.empty("没有找到歌词，正在后台继续搜索")));
+        } finally {
+            lookupDeadline.remove();
+        }
+    }
+
+    private String healArtwork(Track track) {
+        if (track == null) {
+            return null;
+        }
+        lookupDeadline.set(System.nanoTime() + TimeUnit.SECONDS.toNanos(6));
+        try {
+            return coordinator.findArtwork(track, null, lyricsHttp).orElse(null);
+        } catch (Exception ignored) {
+            return null;
         } finally {
             lookupDeadline.remove();
         }
@@ -167,26 +247,12 @@ public final class LyricsService implements AutoCloseable {
         }
     }
 
-    /** 从当前搜索输入启动在线查询，结果由专用协调器更新。 */
-    private Optional<LyricsLookupResult> searchOnline(Track track, Duration duration) {
-        for (OnlineLyricsProvider provider : onlineProviders) {
-            if (Thread.currentThread().isInterrupted()
-                    || lookupDeadline.get() != null && System.nanoTime() >= lookupDeadline.get())
-                return Optional.empty();
-            Optional<OnlineLyricsResult> result = provider.search(track, duration, lyricsHttp);
-            if (result.isPresent() && result.get().hasLyrics()) {
-                OnlineLyricsResult found = result.get();
-                Lyrics lyrics = LrcParser.parse("联网歌词：" + found.source(), found.rawLyrics());
-                return Optional.of(new LyricsLookupResult(lyrics, found.artworkUrl()));
-            }
-        }
-        return Optional.empty();
-    }
-
     /** 从数据库及歌词文件缓存读取已有结果。 */
     private Optional<Lyrics> readCachedLyrics(Track track) {
         Path cachePath = lyricsCachePath(track);
-        if (!Files.isRegularFile(cachePath)) return Optional.empty();
+        if (!Files.isRegularFile(cachePath)) {
+            return Optional.empty();
+        }
         try {
             String content = Files.readString(cachePath, StandardCharsets.UTF_8);
             return Optional.of(LrcParser.parse("缓存歌词：" + cachePath.getFileName(), content));
@@ -200,7 +266,9 @@ public final class LyricsService implements AutoCloseable {
         if (track == null
                 || lyrics == null
                 || lyrics.rawText() == null
-                || lyrics.rawText().isBlank()) return;
+                || lyrics.rawText().isBlank()) {
+            return;
+        }
         try {
             Files.createDirectories(lyricsCacheDir);
             Files.writeString(lyricsCachePath(track), lyrics.rawText(), StandardCharsets.UTF_8);
@@ -233,6 +301,8 @@ public final class LyricsService implements AutoCloseable {
     @Override
     public void close() {
         requests.close();
+        candidateRequests.close();
         executor.shutdownNow();
+        candidatePool.shutdownNow();
     }
 }

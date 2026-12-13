@@ -9,6 +9,7 @@ import android.net.Uri;
 
 import app.musicplayer.model.Lyrics;
 import app.musicplayer.model.Track;
+import app.musicplayer.util.ArtworkUrlNormalizer;
 
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -342,11 +343,18 @@ public final class AndroidMusicDatabase extends SQLiteOpenHelper
         if (lyrics == null || lyrics.rawText() == null || lyrics.rawText().isBlank()) {
             return;
         }
+        String normalizedArtwork = ArtworkUrlNormalizer.normalize(artworkUrl);
+        if (normalizedArtwork == null) {
+            CachedLyrics existing = loadLyrics(entry);
+            if (existing != null) {
+                normalizedArtwork = ArtworkUrlNormalizer.normalize(existing.artworkUrl());
+            }
+        }
         ContentValues values = new ContentValues();
         values.put("path", entry.key());
         values.put("source", lyrics.source());
         values.put("raw_text", lyrics.rawText());
-        values.put("artwork_url", artworkUrl);
+        values.put("artwork_url", normalizedArtwork);
         getWritableDatabase()
                 .insertWithOnConflict("lyrics", null, values, SQLiteDatabase.CONFLICT_REPLACE);
     }

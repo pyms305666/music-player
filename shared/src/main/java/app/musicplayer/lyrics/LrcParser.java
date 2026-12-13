@@ -17,6 +17,26 @@ public final class LrcParser {
     // 一行歌词可能带多个时间标签，例如副歌复用：[01:10.00][02:40.00]歌词。
     private static final Pattern TIME_TAG =
             Pattern.compile("\\[(\\d{1,2}):(\\d{2})(?:\\.(\\d{1,3}))?\\]");
+    private static final int PREVIEW_MAX_CHARS = 90;
+    private static final long TRANSLATION_TOLERANCE_MS = 150L;
+    private static final List<String> CREDIT_PREFIXES =
+            List.of(
+                    "作词",
+                    "作曲",
+                    "编曲",
+                    "制作",
+                    "词：",
+                    "曲：",
+                    "词:",
+                    "曲:",
+                    "演唱",
+                    "混音",
+                    "母带",
+                    "lyrics",
+                    "composed",
+                    "arranged",
+                    "produced",
+                    "written by");
 
     /** 初始化本类型的状态和依赖；生命周期与资源归属见类型说明。 */
     private LrcParser() {}
@@ -97,5 +117,122 @@ public final class LrcParser {
         }
 
         return Duration.ofMillis((minuteValue * 60L + secondValue) * 1000L + millis);
+    }
+
+    /** 提取前两行实质歌词用于候选列表预览，自动跳过常见词曲作者信息行。 */
+    public static String previewText(String rawLyrics) {
+        if (rawLyrics == null || rawLyrics.isBlank()) {
+            return "";
+        }
+        Lyrics parsed = parse("", rawLyrics);
+        List<String> lines = new ArrayList<>();
+        List<String> fallback = new ArrayList<>();
+        for (int i = 0; i < parsed.lines().size(); i++) {
+            String text = parsed.lines().get(i).text();
+            if (text == null) {
+                continue;
+            }
+            String trimmed = text.trim();
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            if (fallback.size() < 2) {
+                fallback.add(trimmed);
+            }
+            if (isCreditOrHeaderLine(trimmed, i)) {
+                continue;
+            }
+            lines.add(trimmed);
+            if (lines.size() >= 2) {
+                break;
+            }
+        }
+        List<String> chosen = lines.isEmpty() ? fallback : lines;
+        if (chosen.isEmpty()) {
+            return "";
+        }
+        String joined = String.join(" / ", chosen);
+        if (joined.length() <= PREVIEW_MAX_CHARS) {
+            return joined;
+        }
+        return joined.substring(0, PREVIEW_MAX_CHARS - 1) + "…";
+    }
+
+    /** 将原文与译文时间轴歌词按时间戳容差合并为双语 LRC；未匹配到足够译文行时返回 null。 */
+    public static String mergeTranslation(String originalLrc, String translationLrc) {
+        if (originalLrc == null
+                || originalLrc.isBlank()
+                || translationLrc == null
+                || translationLrc.isBlank()) {
+            return null;
+        }
+        Lyrics original = parse("", originalLrc);
+        Lyrics translation = parse("", translationLrc);
+        if (!original.timed()
+                || !translation.timed()
+                || original.lines().isEmpty()
+                || translation.lines().isEmpty()) {
+            return null;
+        }
+        List<LyricLine> transLines = translation.lines();
+        StringBuilder merged = new StringBuilder();
+        int matchedCount = 0;
+        for (LyricLine line : original.lines()) {
+            if (line.time() == null) {
+                continue;
+            }
+            long ms = line.time().toMillis();
+            String origText = line.text() == null ? "" : line.text().trim();
+            String transText = findMatchingTranslation(transLines, ms);
+            if (transText != null && !origText.isEmpty() && !transText.equals(origText)) {
+                matchedCount++;
+                merged.append(formatTag(ms))
+                        .append(origText)
+                        .append(" / ")
+                        .append(transText)
+                        .append('\n');
+            } else if (!origText.isEmpty()) {
+                merged.append(formatTag(ms)).append(origText).append('\n');
+            }
+        }
+        return matchedCount >= 2 ? merged.toString() : null;
+    }
+
+    private static boolean isCreditOrHeaderLine(String trimmed, int index) {
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        for (String prefix : CREDIT_PREFIXES) {
+            if (lower.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return index == 0 && trimmed.contains(" - ") && trimmed.length() <= 48;
+    }
+
+    private static String findMatchingTranslation(List<LyricLine> transLines, long targetMs) {
+        long bestDiff = TRANSLATION_TOLERANCE_MS + 1L;
+        String bestText = null;
+        for (LyricLine candidate : transLines) {
+            if (candidate.time() == null || candidate.text() == null) {
+                continue;
+            }
+            String text = candidate.text().trim();
+            if (text.isEmpty() || text.startsWith("//")) {
+                continue;
+            }
+            long diff = Math.abs(candidate.time().toMillis() - targetMs);
+            if (diff <= TRANSLATION_TOLERANCE_MS && diff < bestDiff) {
+                bestDiff = diff;
+                bestText = text;
+            }
+        }
+        return bestText;
+    }
+
+    private static String formatTag(long millis) {
+        long totalSeconds = millis / 1000L;
+        long minutes = totalSeconds / 60L;
+        long seconds = totalSeconds % 60L;
+        long centis = (millis % 1000L) / 10L;
+        return String.format(Locale.ROOT, "[%02d:%02d.%02d]", minutes, seconds, centis);
     }
 }

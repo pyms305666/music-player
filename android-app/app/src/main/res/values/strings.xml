@@ -40,4 +40,11 @@
     <string name="storage_permission_action">去授权</string>
     <string name="storage_permission_fallback">使用系统音乐目录</string>
     <string name="refresh_lyrics">刷新歌词</string>
+    <string name="select_lyrics">选择歌词版本</string>
+    <string name="lyrics_picker_title">选择歌词版本</string>
+    <string name="lyrics_picker_hint">输入歌名、歌手、语种（粤语/国语/English/日语）</string>
+    <string name="lyrics_picker_empty">未找到歌词候选，可修改关键词重搜</string>
+    <string name="lyrics_picker_searching">正在搜索多渠道歌词候选…</string>
+    <string name="lyrics_picker_failed">搜索失败，请检查网络或更换关键词</string>
+    <string name="lyrics_picker_count">共找到 %1$d 条歌词候选</string>
 </resources>

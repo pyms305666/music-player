@@ -48,6 +48,8 @@ public final class UiIcons {
             "M 18.3 5.71 A 1 1 0 0 0 16.89 5.71 L 12 10.59 L 7.11 5.7 A 1 1 0 0 0 5.7 7.11 L 10.59 12 L 5.7 16.89 A 1 1 0 0 0 7.11 18.3 L 12 13.41 L 16.89 18.3 A 1 1 0 0 0 18.3 16.89 L 13.41 12 L 18.3 7.11 A 1 1 0 0 0 18.3 5.71 Z";
     private static final String WAVEFORM =
             "M 3 10 Q 3 9 4 9 Q 5 9 5 10 V 14 Q 5 15 4 15 Q 3 15 3 14 Z M 7 7 Q 7 6 8 6 Q 9 6 9 7 V 17 Q 9 18 8 18 Q 7 18 7 17 Z M 11 4 Q 11 3 12 3 Q 13 3 13 4 V 20 Q 13 21 12 21 Q 11 21 11 20 Z M 15 7.5 Q 15 6.5 16 6.5 Q 17 6.5 17 7.5 V 16.5 Q 17 17.5 16 17.5 Q 15 17.5 15 16.5 Z M 19 10.5 Q 19 9.5 20 9.5 Q 21 9.5 21 10.5 V 13.5 Q 21 14.5 20 14.5 Q 19 14.5 19 13.5 Z";
+    private static final String LYRICS_PICKER =
+            "M 4 6 H 15 V 8 H 4 Z M 4 11 H 13 V 13 H 4 Z M 4 16 H 11 V 18 H 4 Z M 16.5 12 A 3.5 3.5 0 1 1 16.5 19 A 3.5 3.5 0 1 1 16.5 12 Z M 16.5 13.8 A 1.7 1.7 0 1 0 16.5 17.2 A 1.7 1.7 0 1 0 16.5 13.8 Z M 18.7 17.7 L 21 20 L 19.7 21.3 L 17.4 19 Z";
 
     private static final Map<String, String> PATHS =
             Map.ofEntries(
@@ -69,7 +71,8 @@ public final class UiIcons {
                     Map.entry("sortAscending", SORT_ASC),
                     Map.entry("sortDescending", SORT_DESC),
                     Map.entry("close", CLOSE),
-                    Map.entry("waveform", WAVEFORM));
+                    Map.entry("waveform", WAVEFORM),
+                    Map.entry("lyricsPicker", LYRICS_PICKER));
 
     private UiIcons() {}
 
@@ -157,6 +160,10 @@ public final class UiIcons {
 
     public static StackPane waveform(double size) {
         return icon(WAVEFORM, size, false);
+    }
+
+    public static StackPane lyricsPicker(double size) {
+        return icon(LYRICS_PICKER, size, true);
     }
 
     /** 将 24x24 坐标系下的路径按比例缩放并居于固定尺寸容器内，避免拉伸变形。 */
