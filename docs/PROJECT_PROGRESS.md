@@ -1,5 +1,11 @@
 # 项目进度
 
+## 2026-12-13：5.1.2 桌面端沉浸视觉升级、样式修复与发布
+
+- 桌面端新增 Apple Music 风格全窗口双栏沉浸模式与平滑切换动画、封面主题强调色派生与色板平滑插值（`DominantColorExtractor`）、对称细丝声波条（`SpectrumWaveView`）、曲库当前播放行三柱跳动音浪（`MiniEqualizer`）、矢量 SVG 图标（`UiIcons`）、浮动磨砂状态提示（`ToastOverlay`）、进度条悬停预览气泡与静音按钮。
+- 样式细节修复：去掉底部圆形播放控制按钮与静音按钮在常规、悬停、按下与聚焦态下的方形边缘框；为 `ComboBox` 下拉菜单与 `ContextMenu` 右键菜单设置不透明深色背景（`#17202E`）并去除弹窗选项聚焦蓝框。
+- 升版 5.1.2（versionCode 50102），发布说明见 [docs/release-5.1.2.md](release-5.1.2.md)；从干净提交重建双端产物，推送 `codex/playlist-import` 并等待 CI 通过后以 `scripts/publish-release.ps1` 发布，最终状态以 GitHub Release 与 CI 页面为准。
+
 ## 2026-11-07：4.3.1 深空流光 UI 方案差距补齐
 
 状态：源码修改、桌面全量验证与 Android 调试 APK 构建已完成。针对《2026-11-04 幽蓝深空流光感设计方案》的差距评估结论，补齐剩余项并修复桌面歌词工具栏遮挡。

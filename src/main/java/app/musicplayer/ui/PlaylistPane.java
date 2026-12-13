@@ -1,15 +1,19 @@
 package app.musicplayer.ui;
 
+import app.musicplayer.artwork.DominantColorExtractor;
 import app.musicplayer.model.Track;
 import app.musicplayer.playlist.PlaylistSort;
 import app.musicplayer.playlist.SortDirection;
 
+import javafx.animation.Interpolator;
+import javafx.animation.TranslateTransition;
 import javafx.beans.binding.Bindings;
 import javafx.collections.ObservableList;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
+import javafx.scene.control.ContentDisplay;
 import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
@@ -22,7 +26,12 @@ import javafx.scene.input.KeyCode;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
+import javafx.scene.paint.Color;
+import javafx.util.Duration;
 
+import java.util.Collections;
+import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.function.Consumer;
 import java.util.prefs.Preferences;
 
@@ -36,7 +45,12 @@ public final class PlaylistPane extends VBox {
     private final ComboBox<SortDirection> sortOrderBox = new ComboBox<>();
     private final ListView<Track> playlistView;
     private final boolean desktopMode;
+    private final Set<MiniEqualizer> equalizers =
+            Collections.newSetFromMap(new WeakHashMap<>());
     private Track currentTrack;
+    private boolean playing;
+    private Color accentColor = Color.web("#2CE6E6");
+    private double audioEnergy;
 
     /** 初始化本类型的状态和依赖；生命周期与资源归属见类型说明。 */
     public PlaylistPane(
@@ -123,9 +137,13 @@ public final class PlaylistPane extends VBox {
 
         HBox sortRow;
         if (desktopMode) {
-            Button directionButton =
-                    new Button(sortOrderBox.getValue() == SortDirection.ASCENDING ? "↑" : "↓");
+            Button directionButton = new Button();
             directionButton.getStyleClass().add("sort-direction-button");
+            directionButton.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
+            directionButton.setGraphic(
+                    sortOrderBox.getValue() == SortDirection.DESCENDING
+                            ? UiIcons.sortDescending(14)
+                            : UiIcons.sortAscending(14));
             directionButton.setTooltip(new Tooltip("切换排序方向"));
             directionButton.setAccessibleText("排序方向：" + sortOrderBox.getValue());
             directionButton.setOnAction(
@@ -140,8 +158,10 @@ public final class PlaylistPane extends VBox {
                     .valueProperty()
                     .addListener(
                             (observable, oldValue, newValue) -> {
-                                directionButton.setText(
-                                        newValue == SortDirection.DESCENDING ? "↓" : "↑");
+                                directionButton.setGraphic(
+                                        newValue == SortDirection.DESCENDING
+                                                ? UiIcons.sortDescending(14)
+                                                : UiIcons.sortAscending(14));
                                 directionButton.setAccessibleText("排序方向：" + newValue);
                             });
             sortRow = new HBox(8, sortTypeBox, directionButton);
@@ -159,17 +179,18 @@ public final class PlaylistPane extends VBox {
             playlistView.setCellFactory(
                     ignored ->
                             new ListCell<>() {
-                                private final Label playingMarker = new Label("▶");
+                                private final MiniEqualizer playingEqualizer = new MiniEqualizer();
                                 private final Label title = new Label();
                                 private final Label artist = new Label();
                                 private final VBox text = new VBox(3, title, artist);
                                 private final Label formatBadge = new Label();
-                                private final HBox row = new HBox(10, playingMarker, text, formatBadge);
+                                private final HBox row =
+                                        new HBox(10, playingEqualizer, text, formatBadge);
                                 private final MenuItem removeItem = new MenuItem("从曲库移除");
                                 private final ContextMenu contextMenu = new ContextMenu(removeItem);
 
                                 {
-                                    playingMarker.getStyleClass().add("playlist-playing-marker");
+                                    equalizers.add(playingEqualizer);
                                     title.getStyleClass().add("playlist-track-title");
                                     artist.getStyleClass().add("playlist-track-artist");
                                     title.setMaxWidth(Double.MAX_VALUE);
@@ -177,6 +198,18 @@ public final class PlaylistPane extends VBox {
                                     formatBadge.managedProperty().bind(formatBadge.visibleProperty());
                                     HBox.setHgrow(text, Priority.ALWAYS);
                                     row.setAlignment(Pos.CENTER_LEFT);
+                                    hoverProperty()
+                                            .addListener(
+                                                    (obs, oldVal, hovered) -> {
+                                                        double targetX =
+                                                                hovered && !isEmpty() ? 3.0 : 0.0;
+                                                        TranslateTransition slide =
+                                                                new TranslateTransition(
+                                                                        Duration.millis(120), row);
+                                                        slide.setToX(targetX);
+                                                        slide.setInterpolator(Interpolator.EASE_OUT);
+                                                        slide.play();
+                                                    });
                                     removeItem.setOnAction(
                                             event -> {
                                                 if (getItem() != null) {
@@ -194,6 +227,9 @@ public final class PlaylistPane extends VBox {
                                     super.updateItem(track, empty);
                                     getStyleClass().remove("currently-playing");
                                     if (empty || track == null) {
+                                        row.setTranslateX(0.0);
+                                        playingEqualizer.setVisible(false);
+                                        playingEqualizer.setPlaying(false);
                                         AudioFormatBadge.applyStyle(formatBadge, null);
                                         setText(null);
                                         setGraphic(null);
@@ -202,9 +238,14 @@ public final class PlaylistPane extends VBox {
                                     }
                                     title.setText(track.title());
                                     artist.setText(track.artist());
-                                    playingMarker.setVisible(track == currentTrack);
-                                    if (track == currentTrack)
+                                    boolean isCurrent = track == currentTrack;
+                                    playingEqualizer.setVisible(isCurrent);
+                                    playingEqualizer.setAccentColor(accentColor);
+                                    playingEqualizer.setEnergy(audioEnergy);
+                                    playingEqualizer.setPlaying(isCurrent && playing);
+                                    if (isCurrent) {
                                         getStyleClass().add("currently-playing");
+                                    }
                                     AudioFormatBadge.AudioFormatInfo badgeInfo =
                                             AudioFormatBadge.resolve(track.path());
                                     AudioFormatBadge.applyStyle(formatBadge, badgeInfo);
@@ -281,5 +322,42 @@ public final class PlaylistPane extends VBox {
         if (!desktopMode) return;
         currentTrack = track;
         playlistView.refresh();
+    }
+
+    /** 同步当前是否正在播放，驱动当前播放行的三柱音浪跳动或静止。 */
+    public void setPlaying(boolean playing) {
+        if (!desktopMode) return;
+        this.playing = playing;
+        for (MiniEqualizer eq : equalizers) {
+            eq.setPlaying(playing && eq.isVisible());
+        }
+    }
+
+    /** 同步封面主色到当前播放行音浪柱。 */
+    public void setAccentColor(Color primary) {
+        if (!desktopMode) return;
+        this.accentColor = DominantColorExtractor.deriveAccentGlow(primary);
+        for (MiniEqualizer eq : equalizers) {
+            eq.setAccentColor(this.accentColor);
+        }
+    }
+
+    /** 根据实时音频低频能量更新当前播放行音浪幅度。 */
+    public void setAudioEnergy(double energy) {
+        if (!desktopMode) return;
+        this.audioEnergy = energy;
+        for (MiniEqualizer eq : equalizers) {
+            if (eq.isVisible()) {
+                eq.setEnergy(energy);
+            }
+        }
+    }
+
+    /** 停止全部音浪动画，供应用退出时释放资源。 */
+    public void stopAnimations() {
+        playing = false;
+        for (MiniEqualizer eq : equalizers) {
+            eq.stop();
+        }
     }
 }

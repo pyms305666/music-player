@@ -142,4 +142,68 @@ public final class DominantColorExtractor {
         double brightness = Math.max(0.50, Math.min(0.85, avg.getBrightness()));
         return Color.hsb(avg.getHue(), saturation, brightness);
     }
+
+    /** 从封面主色派生适合深色界面高对比度交互元素（进度条、播放键、高亮竖条）的主题强调色。 */
+    public static Color deriveAccent(Color primary) {
+        if (primary == null || primary.getSaturation() < 0.05) {
+            return DEFAULT_AMBIENT_COLOR;
+        }
+        double saturation = Math.max(0.58, Math.min(0.85, primary.getSaturation()));
+        double brightness = Math.max(0.82, Math.min(0.96, primary.getBrightness()));
+        return Color.hsb(primary.getHue(), saturation, brightness);
+    }
+
+    /** 从封面主色派生渐变终点及外发光辅助色。 */
+    public static Color deriveAccentGlow(Color primary) {
+        Color accent = deriveAccent(primary);
+        double hue = (accent.getHue() + 26.0) % 360.0;
+        double saturation = Math.max(0.60, Math.min(0.88, accent.getSaturation()));
+        double brightness = Math.max(0.90, Math.min(0.98, accent.getBrightness()));
+        return Color.hsb(hue, saturation, brightness);
+    }
+
+    /** 对两组环境色板做线性插值，用于切歌时流光颜色的平滑过渡。 */
+    public static Color[] interpolatePalette(Color[] from, Color[] to, double fraction) {
+        double t = Double.isFinite(fraction) ? Math.max(0.0, Math.min(1.0, fraction)) : 1.0;
+        int len = Math.max(from == null ? 0 : from.length, to == null ? 0 : to.length);
+        if (len == 0) {
+            len = 5;
+        }
+        Color[] result = new Color[len];
+        for (int i = 0; i < len; i++) {
+            Color a =
+                    from != null && from.length > 0
+                            ? from[i % from.length]
+                            : DEFAULT_AMBIENT_COLOR;
+            Color b =
+                    to != null && to.length > 0
+                            ? to[i % to.length]
+                            : DEFAULT_AMBIENT_COLOR;
+            if (a == null) a = DEFAULT_AMBIENT_COLOR;
+            if (b == null) b = DEFAULT_AMBIENT_COLOR;
+            result[i] = a.interpolate(b, t);
+        }
+        return result;
+    }
+
+    /** 提取频谱低中频段（前 7 个频段）归一化能量并做快升慢落指数平滑，输出范围 [0.0, 1.0]。 */
+    public static double smoothEnergy(double previous, float[] magnitudes, float thresholdDb) {
+        double prev = Double.isFinite(previous) ? Math.max(0.0, Math.min(1.0, previous)) : 0.0;
+        if (magnitudes == null || magnitudes.length == 0 || thresholdDb >= 0f) {
+            return prev * 0.82 < 0.01 ? 0.0 : prev * 0.82;
+        }
+        int bands = Math.min(7, magnitudes.length);
+        double span = Math.abs(thresholdDb);
+        double sum = 0.0;
+        for (int i = 0; i < bands; i++) {
+            float mag = magnitudes[i];
+            if (!Float.isFinite(mag)) continue;
+            double normalized = Math.max(0.0, Math.min(1.0, (mag - thresholdDb) / span));
+            sum += normalized;
+        }
+        double target = sum / bands;
+        double alpha = target >= prev ? 0.38 : 0.18;
+        double next = prev + (target - prev) * alpha;
+        return Math.max(0.0, Math.min(1.0, next));
+    }
 }

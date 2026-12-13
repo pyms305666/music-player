@@ -90,4 +90,58 @@ class DominantColorExtractorTest {
         assertEquals(0.70, color.getSaturation(), 0.01, "Saturation should be clamped to max 0.70");
         assertEquals(0.35, color.getBrightness(), 0.01, "Brightness should be clamped to max 0.35");
     }
+
+    @Test
+    void deriveAccentClampsDarkAndLowSaturationInputsSafely() {
+        assertEquals(
+                DominantColorExtractor.DEFAULT_AMBIENT_COLOR,
+                DominantColorExtractor.deriveAccent(null));
+        assertEquals(
+                DominantColorExtractor.DEFAULT_AMBIENT_COLOR,
+                DominantColorExtractor.deriveAccent(Color.gray(0.6)));
+
+        Color darkGreen = Color.hsb(140.0, 0.25, 0.12);
+        Color accent = DominantColorExtractor.deriveAccent(darkGreen);
+        assertEquals(140.0, accent.getHue(), 2.0);
+        assertEquals(0.58, accent.getSaturation(), 0.02);
+        assertEquals(0.82, accent.getBrightness(), 0.02);
+
+        Color glow = DominantColorExtractor.deriveAccentGlow(darkGreen);
+        assertEquals(166.0, glow.getHue(), 2.0);
+        assertEquals(0.90, glow.getBrightness(), 0.01);
+    }
+
+    @Test
+    void interpolatePaletteBlendsAndClampsFractions() {
+        Color[] from = {Color.RED, Color.BLUE};
+        Color[] to = {Color.GREEN, Color.WHITE};
+
+        Color[] start = DominantColorExtractor.interpolatePalette(from, to, -0.5);
+        assertEquals(Color.RED, start[0]);
+        assertEquals(Color.BLUE, start[1]);
+
+        Color[] mid = DominantColorExtractor.interpolatePalette(from, to, 0.5);
+        assertEquals(Color.RED.interpolate(Color.GREEN, 0.5), mid[0]);
+        assertEquals(Color.BLUE.interpolate(Color.WHITE, 0.5), mid[1]);
+
+        Color[] end = DominantColorExtractor.interpolatePalette(from, to, 1.5);
+        assertEquals(Color.GREEN, end[0]);
+        assertEquals(Color.WHITE, end[1]);
+    }
+
+    @Test
+    void smoothEnergyRisesQuicklyAndDecaysToZeroOnSilence() {
+        float[] loud = new float[16];
+        for (int i = 0; i < loud.length; i++) {
+            loud[i] = -15f;
+        }
+        double risen = DominantColorExtractor.smoothEnergy(0.0, loud, -65f);
+        assertTrue(risen > 0.25 && risen < 1.0, "Expected fast upward response, got: " + risen);
+
+        double decayed = DominantColorExtractor.smoothEnergy(risen, null, -65f);
+        assertTrue(decayed < risen && decayed > 0.0);
+
+        double floor = DominantColorExtractor.smoothEnergy(0.005, null, -65f);
+        assertEquals(0.0, floor);
+    }
 }

@@ -29,14 +29,20 @@ import app.musicplayer.ui.MobileWindowSizer;
 import app.musicplayer.ui.OnlineDrawer;
 import app.musicplayer.ui.PlaybackControls;
 import app.musicplayer.ui.PlaylistPane;
+import app.musicplayer.ui.SpectrumWaveView;
+import app.musicplayer.ui.ToastOverlay;
+import app.musicplayer.ui.UiIcons;
 
 import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.animation.Animation;
+import javafx.animation.FadeTransition;
 import javafx.animation.Interpolator;
 import javafx.animation.KeyFrame;
 import javafx.animation.KeyValue;
+import javafx.animation.ScaleTransition;
 import javafx.animation.Timeline;
+import javafx.animation.Transition;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 import javafx.geometry.Insets;
@@ -51,12 +57,14 @@ import javafx.scene.paint.RadialGradient;
 import javafx.scene.paint.Stop;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
+import javafx.scene.control.ContentDisplay;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.ListView;
 import javafx.scene.control.MenuButton;
 import javafx.scene.control.MenuItem;
 import javafx.scene.control.ProgressIndicator;
+import javafx.scene.control.ScrollBar;
 import javafx.scene.control.Slider;
 import javafx.scene.control.SplitPane;
 import javafx.scene.control.TextField;
@@ -65,6 +73,9 @@ import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
+import javafx.scene.input.MouseButton;
+import javafx.scene.input.ScrollEvent;
+import javafx.scene.shape.Rectangle;
 import javafx.scene.layout.Background;
 import javafx.scene.layout.BackgroundFill;
 import javafx.scene.layout.BorderPane;
@@ -160,9 +171,14 @@ public final class MusicPlayerApp extends Application {
     private ProgressIndicator loadingLyrics;
     private ImageView artworkImageView;
     private ArtworkPresenter artworkPresenter;
-    /** 桌面端内容区流光层；承载径向渐变背景并参与呼吸/漂移动画。 */
-    /** 桌面端流体光效的色团列表；每个色团独立漂移，颜色来自封面色板。 */
+    /** 桌面端流体光效的色团列表与动画容器；每个色团独立漂移，颜色来自封面色板。 */
     private java.util.List<Region> glowBlobs;
+    private StackPane glowBlobHost;
+    private final java.util.List<Timeline> glowTimelines = new java.util.ArrayList<>();
+    private Color[] currentAmbientPalette;
+    private Transition ambientTransition;
+    private DropShadow artworkGlowEffect;
+    private Color currentAccentColor = DominantColorExtractor.DEFAULT_AMBIENT_COLOR;
     /** 各色团渐变中心（相对自身宽高），错开位置让色团交融出流动层次。 */
     private static final double[] BLOB_CX = {0.34, 0.72, 0.60, 0.22, 0.82};
     private static final double[] BLOB_CY = {0.28, 0.20, 0.72, 0.74, 0.48};
@@ -170,15 +186,38 @@ public final class MusicPlayerApp extends Application {
     private static final double[] BLOB_ALPHA = {0.65, 0.55, 0.48, 0.42, 0.36};
     private static final double[] BLOB_PERIOD = {16, 21, 26, 31, 36};
     private Region artworkDimmer;
+    private StackPane desktopWindowRoot;
+    private ToastOverlay toastOverlay;
+    private HBox desktopTopBar;
+    private SplitPane mainSplitPane;
+    private StackPane centerSlot;
+    private StackPane immersiveOverlay;
     private StackPane contentPane;
+    private Rectangle contentClip;
+    private VBox nowPlayingContainer;
     private StackPane artworkTile;
+    private Rectangle artworkClip;
     private VBox lyricsMetaBox;
     private HBox sourceRow;
     private StackPane lyricsShell;
+    private HBox lyricsToolbar;
     private Button lyricsLockButton;
     private Button pureLyricsButton;
+    private Button spectrumToggleButton;
     private Button onlineToggleButton;
     private HBox desktopHero;
+    private HBox immersiveStage;
+    private VBox immersiveLeftPane;
+    private SpectrumWaveView spectrumWaveView;
+    private boolean spectrumVisible = true;
+    private static final String PREF_SPECTRUM_VISIBLE = "ui.desktop.spectrum.enabled";
+    private int activeLyricIndex = -1;
+    private Timeline lyricScrollTimeline;
+    private boolean lyricsScrollFadeBound;
+    private final java.util.Set<LyricRowCell> activeLyricCells =
+            java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+    private double smoothedAudioEnergy;
+    private boolean isPlaybackActive;
 
     private MediaPlayer mediaPlayer;
     private volatile boolean closing;
@@ -220,19 +259,21 @@ public final class MusicPlayerApp extends Application {
                                         getClass().getResourceAsStream("/app-icon.png"),
                                         "Missing application icon")));
         BorderPane root = new BorderPane();
-        root.getStyleClass().add("app-root");
         if (layoutMode.isMobile()) {
-            root.getStyleClass().add("mobile-root");
+            root.getStyleClass().addAll("app-root", "mobile-root");
             root.setTop(createMobileTopBar(stage));
             root.setCenter(createMobileContent());
             VBox mobileBottom = new VBox(createControls(), mobileViews.navigationBar());
             mobileBottom.getStyleClass().add("mobile-bottom");
             root.setBottom(mobileBottom);
         } else {
-            root.getStyleClass().add("desktop-root");
-            root.setTop(createTopBar(stage));
+            toastOverlay = new ToastOverlay();
+            desktopTopBar = createTopBar(stage);
+            root.setTop(desktopTopBar);
             root.setCenter(createResizableContent());
             root.setBottom(createControls());
+            desktopWindowRoot = new StackPane(root, toastOverlay);
+            desktopWindowRoot.getStyleClass().addAll("app-root", "desktop-root");
         }
 
         double initialWidth =
@@ -243,7 +284,11 @@ public final class MusicPlayerApp extends Application {
                 layoutMode.isMobile()
                         ? 720
                         : Math.min(720, Screen.getPrimary().getVisualBounds().getHeight() - 32);
-        Scene scene = new Scene(root, initialWidth, initialHeight);
+        Scene scene =
+                new Scene(
+                        layoutMode.isMobile() ? root : desktopWindowRoot,
+                        initialWidth,
+                        initialHeight);
         scene.getStylesheets().add(getClass().getResource("/styles.css").toExternalForm());
         if (layoutMode.isMobile()) {
             scene.getStylesheets()
@@ -255,6 +300,13 @@ public final class MusicPlayerApp extends Application {
         scene.addEventFilter(
                 KeyEvent.KEY_PRESSED,
                 event -> {
+                    if (event.getCode() == KeyCode.ESCAPE
+                            && !layoutMode.isMobile()
+                            && pureLyricsMode) {
+                        togglePureLyricsMode();
+                        event.consume();
+                        return;
+                    }
                     if (event.getCode() == KeyCode.SPACE && !isTextInputFocused(scene)) {
                         togglePlayPause();
                         event.consume();
@@ -282,28 +334,40 @@ public final class MusicPlayerApp extends Application {
         restoreSavedTracks();
     }
 
-    /** 创建桌面分栏或手机比例的主内容布局。 */
-    private SplitPane createResizableContent() {
+    /** 创建桌面分栏与全窗口沉浸切换容器；保持 SplitPane 三栏对象不变以兼容分隔记忆。 */
+    private StackPane createResizableContent() {
         createPlaylistPane();
         StackPane nowPlaying = createNowPlaying();
         createOnlineDrawer();
 
         playlistPane.setMinWidth(256);
         playlistPane.setPrefWidth(292);
-        nowPlaying.setMinWidth(480);
+        centerSlot = new StackPane(nowPlaying);
+        centerSlot.setMinWidth(480);
+        centerSlot.setMinHeight(0);
         onlineDrawer.setMinWidth(0);
         onlineDrawer.setPrefWidth(0);
 
-        SplitPane splitPane = new SplitPane(playlistPane, nowPlaying, onlineDrawer);
-        splitPane.setOrientation(Orientation.HORIZONTAL);
-        splitPane.getStyleClass().add("main-split-pane");
-        splitPane.setDividerPositions(0.23, 1.0);
+        mainSplitPane = new SplitPane(playlistPane, centerSlot, onlineDrawer);
+        mainSplitPane.setOrientation(Orientation.HORIZONTAL);
+        mainSplitPane.getStyleClass().add("main-split-pane");
+        mainSplitPane.setDividerPositions(0.23, 1.0);
 
         SplitPane.setResizableWithParent(playlistPane, true);
-        SplitPane.setResizableWithParent(nowPlaying, true);
+        SplitPane.setResizableWithParent(centerSlot, true);
         SplitPane.setResizableWithParent(onlineDrawer, true);
-        onlineDrawer.attach(splitPane);
-        return splitPane;
+        onlineDrawer.attach(mainSplitPane);
+
+        immersiveOverlay = new StackPane();
+        immersiveOverlay.setVisible(false);
+        immersiveOverlay.setManaged(false);
+        immersiveOverlay.setMinWidth(0);
+        immersiveOverlay.setMinHeight(0);
+
+        StackPane centerHost = new StackPane(mainSplitPane, immersiveOverlay);
+        centerHost.setMinWidth(0);
+        centerHost.setMinHeight(0);
+        return centerHost;
     }
 
     /** 创建桌面分栏或手机比例的主内容布局。 */
@@ -324,6 +388,16 @@ public final class MusicPlayerApp extends Application {
     @Override
     public void stop() {
         closing = true;
+        if (ambientTransition != null) ambientTransition.stop();
+        stopLyricScrollAnimation();
+        for (Timeline timeline : glowTimelines) {
+            timeline.stop();
+        }
+        glowTimelines.clear();
+        if (playlistPane != null) playlistPane.stopAnimations();
+        if (playbackControls != null) playbackControls.hideSeekPreview();
+        if (spectrumWaveView != null) spectrumWaveView.stop();
+        if (toastOverlay != null) toastOverlay.stop();
         localSearch.close();
         if (lyricsController != null) lyricsController.close();
         if (artworkPresenter != null) artworkPresenter.close();
@@ -438,8 +512,14 @@ public final class MusicPlayerApp extends Application {
         return scene.getFocusOwner() instanceof TextField;
     }
 
-    /** 创建对应布局的标题栏及主要操作入口。 */
+    /** 创建对应布局的标题栏及主要操作入口；桌面端状态文案通过浮动 Toast 展示以保持顶栏轻盈。 */
     private HBox createTopBar(Stage stage) {
+        StackPane brandBadge = new StackPane(UiIcons.musicNote(14));
+        brandBadge.getStyleClass().add("desktop-brand-badge");
+        brandBadge.setMinSize(28, 28);
+        brandBadge.setPrefSize(28, 28);
+        brandBadge.setMaxSize(28, 28);
+
         Label appTitle = new Label("ZA音乐");
         appTitle.getStyleClass().add("desktop-app-title");
         Label sectionLabel = new Label("本地曲库");
@@ -475,27 +555,32 @@ public final class MusicPlayerApp extends Application {
         HBox.setHgrow(spacer, Priority.ALWAYS);
         statusLabel = new Label("请选择文件夹或音频文件");
         statusLabel.getStyleClass().addAll("muted-label", "desktop-status");
-        statusLabel.setMaxWidth(340);
-        Tooltip statusTooltip = new Tooltip();
-        statusTooltip.textProperty().bind(statusLabel.textProperty());
-        statusLabel.setTooltip(statusTooltip);
         statusLabel
                 .textProperty()
                 .addListener(
                         (observable, oldValue, value) -> {
+                            boolean isError =
+                                    value != null
+                                            && (value.contains("失败") || value.contains("无法"));
                             statusLabel.getStyleClass().remove("status-error");
-                            if (value != null && (value.contains("失败") || value.contains("无法"))) {
+                            if (isError) {
                                 statusLabel.getStyleClass().add("status-error");
+                            }
+                            if (toastOverlay != null
+                                    && value != null
+                                    && !value.isBlank()
+                                    && !"请选择文件夹或音频文件".equals(value)) {
+                                toastOverlay.show(value, isError);
                             }
                         });
 
         HBox topBar =
                 new HBox(
                         12,
+                        brandBadge,
                         appTitle,
                         sectionLabel,
                         spacer,
-                        statusLabel,
                         importButton,
                         savedPlaylists,
                         storageSettingsButton,
@@ -761,28 +846,54 @@ public final class MusicPlayerApp extends Application {
         lyricsView.setFocusTraversable(false);
         lyricsView.setMinWidth(0);
         lyricsView.setMinHeight(0);
-        lyricsView.setCellFactory(
-                v ->
-                        new ListCell<>() {
-                            /** 在 JavaFX 复用列表行时绑定当前对象或清空旧内容。 */
-                            @Override
-                            protected void updateItem(String item, boolean empty) {
-                                super.updateItem(item, empty);
-                                setText(empty || item == null ? null : item);
-                                setWrapText(true);
-                                setStyle(
-                                        String.format(
-                                                Locale.US,
-                                                "-fx-font-size: %.1fpx;",
-                                                lyricsFontSize));
-                            }
-                        });
+        if (layoutMode.isMobile()) {
+            lyricsView.setCellFactory(
+                    v ->
+                            new ListCell<>() {
+                                /** 在 JavaFX 复用列表行时绑定当前对象或清空旧内容。 */
+                                @Override
+                                protected void updateItem(String item, boolean empty) {
+                                    super.updateItem(item, empty);
+                                    setText(empty || item == null ? null : item);
+                                    setWrapText(true);
+                                    setStyle(
+                                            String.format(
+                                                    Locale.US,
+                                                    "-fx-font-size: %.1fpx;",
+                                                    lyricsFontSize));
+                                }
+                            });
+        } else {
+            lyricsView.setCellFactory(v -> new LyricRowCell());
+            lyricsView.addEventFilter(ScrollEvent.SCROLL, event -> stopLyricScrollAnimation());
+            lyricsView
+                    .skinProperty()
+                    .addListener((obs, oldSkin, newSkin) -> Platform.runLater(this::bindLyricsScrollFade));
+            lyricsView.heightProperty().addListener((obs, oldH, newH) -> refreshLyricCellStyles());
+            Platform.runLater(this::bindLyricsScrollFade);
+        }
 
-        lyricsShell = new StackPane(lyricsView);
+        lyricsToolbar = createLyricsToolbar();
+        lyricsShell =
+                layoutMode.isMobile()
+                        ? new StackPane(lyricsView)
+                        : new StackPane(lyricsView, lyricsToolbar);
         lyricsShell.getStyleClass().add("lyrics-shell");
         lyricsShell.setMinWidth(0);
         lyricsShell.setMinHeight(0);
         VBox.setVgrow(lyricsShell, Priority.ALWAYS);
+        if (!layoutMode.isMobile()) {
+            lyricsToolbar.setMaxSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
+            StackPane.setAlignment(lyricsToolbar, Pos.TOP_RIGHT);
+            StackPane.setMargin(lyricsToolbar, new Insets(10, 14, 0, 0));
+            lyricsToolbar.setOpacity(restingToolbarOpacity());
+            lyricsShell
+                    .hoverProperty()
+                    .addListener(
+                            (obs, oldVal, hovered) ->
+                                    animateToolbarOpacity(
+                                            hovered ? 1.0 : restingToolbarOpacity()));
+        }
 
         lyricsMetaBox = new VBox(8, titleLabel, artistLabel, sourceRow);
         lyricsMetaBox.getStyleClass().add("lyrics-meta");
@@ -790,9 +901,13 @@ public final class MusicPlayerApp extends Application {
             playbackContextLabel = new Label("未播放");
             playbackContextLabel.getStyleClass().add("playback-context-label");
             lyricsMetaBox.getChildren().addFirst(playbackContextLabel);
+            spectrumVisible = preferences.getBoolean(PREF_SPECTRUM_VISIBLE, true);
+            spectrumWaveView = new SpectrumWaveView();
+            spectrumWaveView.setVisible(spectrumVisible);
+            spectrumWaveView.setManaged(spectrumVisible);
+            lyricsMetaBox.getChildren().add(spectrumWaveView);
         }
 
-        HBox lyricsToolbar = createLyricsToolbar();
         artworkImageView = new ImageView();
         artworkImageView.getStyleClass().add("artwork-background");
         artworkImageView.setSmooth(true);
@@ -804,13 +919,20 @@ public final class MusicPlayerApp extends Application {
         if (layoutMode.isMobile()) {
             nowPlaying = new VBox(12, lyricsToolbar, lyricsMetaBox, lyricsShell);
         } else {
-            Label artworkPlaceholder = new Label("♫");
+            Label artworkPlaceholder = new Label();
+            artworkPlaceholder.setGraphic(UiIcons.musicNote(42));
+            artworkPlaceholder.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
             artworkPlaceholder.getStyleClass().add("artwork-placeholder");
-            artworkTile = new StackPane(artworkPlaceholder, artworkImageView);
+            Region artworkSheen = new Region();
+            artworkSheen.getStyleClass().add("artwork-sheen");
+            artworkSheen.setMouseTransparent(true);
+            artworkTile = new StackPane(artworkPlaceholder, artworkImageView, artworkSheen);
             artworkTile.getStyleClass().add("artwork-tile");
             artworkTile.setMinSize(144, 144);
             artworkTile.setPrefSize(144, 144);
             artworkTile.setMaxSize(144, 144);
+            artworkTile.setScaleX(0.96);
+            artworkTile.setScaleY(0.96);
             artworkImageView.setFitWidth(144);
             artworkImageView.setFitHeight(144);
             artworkImageView.setPreserveRatio(true);
@@ -819,21 +941,27 @@ public final class MusicPlayerApp extends Application {
                     .addListener(
                             (observable, oldValue, visible) ->
                                     artworkPlaceholder.setVisible(!visible));
+            artworkImageView
+                    .imageProperty()
+                    .addListener(
+                            (obs, oldImg, newImg) -> {
+                                if (newImg != null && !layoutMode.isMobile()) {
+                                    playArtworkRevealAnimation();
+                                }
+                            });
             desktopHero = new HBox(20, artworkTile, lyricsMetaBox);
             desktopHero.getStyleClass().add("desktop-hero");
             desktopHero.setAlignment(Pos.CENTER_LEFT);
             HBox.setHgrow(lyricsMetaBox, Priority.ALWAYS);
-            javafx.scene.shape.Rectangle clip = new javafx.scene.shape.Rectangle(144, 144);
-            clip.setArcWidth(24);
-            clip.setArcHeight(24);
-            artworkImageView.setClip(clip);
+            artworkClip = new Rectangle(144, 144);
+            artworkClip.setArcWidth(36);
+            artworkClip.setArcHeight(36);
+            artworkImageView.setClip(artworkClip);
             // 深色主题下封面观感偏暗，轻度提亮让封面保持鲜活。
             artworkImageView.setEffect(new javafx.scene.effect.ColorAdjust(0, 0, 0.12, 0));
-            // 工具栏独占一行放在歌词卡片上方，避免悬浮按钮遮挡滚动的歌词文字。
-            HBox lyricsToolbarRow = new HBox(lyricsToolbar);
-            lyricsToolbarRow.setAlignment(Pos.CENTER_RIGHT);
-            nowPlaying = new VBox(16, desktopHero, lyricsToolbarRow, lyricsShell);
+            nowPlaying = new VBox(16, desktopHero, lyricsShell);
         }
+        nowPlayingContainer = nowPlaying;
         nowPlaying.getStyleClass().add("content-foreground");
         nowPlaying.setPadding(layoutMode.isMobile() ? new Insets(24, 22, 16, 22) : new Insets(24));
         nowPlaying.setMinWidth(0);
@@ -847,6 +975,8 @@ public final class MusicPlayerApp extends Application {
             // 不使用真实高斯模糊，靠渐变软边保证滚动与动画性能；色团溢出由圆角裁切收边。
             StackPane blobHost = new StackPane();
             blobHost.setMouseTransparent(true);
+            glowBlobHost = blobHost;
+            blobHost.setOpacity(0.62);
             // 注意：不要给 blobHost 挂 GaussianBlur——实测 Media 播放器初始化后其缓存纹理
             // 失效会导致整个色团层停止渲染（播放后背景全黑）。色团本身是软边径向渐变，
             // 叠加后视觉上已等效预模糊，无需真实模糊滤镜。
@@ -863,12 +993,12 @@ public final class MusicPlayerApp extends Application {
                 glowBlobs.add(blob);
             }
             stack = new StackPane(blobHost, nowPlaying);
-            javafx.scene.shape.Rectangle clip = new javafx.scene.shape.Rectangle();
-            clip.widthProperty().bind(stack.widthProperty());
-            clip.heightProperty().bind(stack.heightProperty());
-            clip.setArcWidth(20);
-            clip.setArcHeight(20);
-            stack.setClip(clip);
+            contentClip = new Rectangle();
+            contentClip.widthProperty().bind(stack.widthProperty());
+            contentClip.heightProperty().bind(stack.heightProperty());
+            contentClip.setArcWidth(20);
+            contentClip.setArcHeight(20);
+            stack.setClip(contentClip);
         }
         stack.getStyleClass().add("content");
         stack.setMinWidth(0);
@@ -899,6 +1029,16 @@ public final class MusicPlayerApp extends Application {
                         () -> {
                             if (currentTrack != null) loadLyrics(currentTrack, true);
                         });
+        if (!layoutMode.isMobile()) {
+            spectrumToggleButton =
+                    createLyricsToolButton("", "显示 / 隐藏声波律动", this::toggleSpectrumWave);
+            setGraphicOnly(lyricsLockButton, UiIcons.unlock(13), "锁定歌词滚动");
+            setGraphicOnly(zoomInButton, UiIcons.zoomIn(14), "放大字体");
+            setGraphicOnly(zoomOutButton, UiIcons.zoomOut(14), "缩小字体");
+            setGraphicOnly(pureLyricsButton, UiIcons.expand(14), "沉浸模式");
+            setGraphicOnly(reloadLyricsButton, UiIcons.reload(14), "重新获取联网歌词");
+            setGraphicOnly(spectrumToggleButton, UiIcons.waveform(14), "显示 / 隐藏声波律动");
+        }
 
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
@@ -914,8 +1054,8 @@ public final class MusicPlayerApp extends Application {
                                 spacer)
                         : new HBox(
                                 8,
-
                                 reloadLyricsButton,
+                                spectrumToggleButton,
                                 lyricsLockButton,
                                 zoomInButton,
                                 zoomOutButton,
@@ -923,6 +1063,14 @@ public final class MusicPlayerApp extends Application {
         toolbar.getStyleClass().add("lyrics-toolbar");
         updateLyricsToolbarState();
         return toolbar;
+    }
+
+    private static void setGraphicOnly(
+            Button button, javafx.scene.Node graphic, String accessibleText) {
+        button.setText(null);
+        button.setGraphic(graphic);
+        button.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
+        button.setAccessibleText(accessibleText);
     }
 
     /** 创建具有统一样式和操作回调的歌词工具按钮。 */
@@ -949,36 +1097,175 @@ public final class MusicPlayerApp extends Application {
     /** 在约定上下限内调整歌词字号并刷新界面。 */
     private void changeLyricsFontSize(double delta) {
         lyricsFontSize = clamp(lyricsFontSize + delta, MIN_LYRICS_FONT_SIZE, MAX_LYRICS_FONT_SIZE);
+        refreshLyricCellStyles();
         if (lyricsView != null) lyricsView.refresh();
     }
 
-    /** 切换纯歌词显示方式并保存用户设置。 */
+    /** 切换桌面声波条显示状态并持久化设置。 */
+    private void toggleSpectrumWave() {
+        spectrumVisible = !spectrumVisible;
+        preferences.putBoolean(PREF_SPECTRUM_VISIBLE, spectrumVisible);
+        if (spectrumWaveView != null) {
+            spectrumWaveView.setVisible(spectrumVisible);
+            spectrumWaveView.setManaged(spectrumVisible);
+        }
+        updateLyricsToolbarState();
+    }
+
+    /** 切换纯歌词 / 桌面全窗口沉浸模式，并播放平滑过渡动画。 */
     private void togglePureLyricsMode() {
         pureLyricsMode = !pureLyricsMode;
         applyPureLyricsMode();
         updateLyricsToolbarState();
+        if (!layoutMode.isMobile() && nowPlayingContainer != null && nowPlayingContainer.getScene() != null) {
+            nowPlayingContainer.setOpacity(0.65);
+            FadeTransition fade = new FadeTransition(Duration.millis(240), nowPlayingContainer);
+            fade.setFromValue(0.65);
+            fade.setToValue(1.0);
+            fade.setInterpolator(Interpolator.EASE_OUT);
+            fade.play();
+            if (pureLyricsMode && toastOverlay != null) {
+                toastOverlay.show("已进入沉浸模式（按 ESC 退出）", false);
+            }
+        }
     }
 
-    /** 根据纯歌词设置更新封面、标题及歌词区的可见性。 */
+    /** 根据当前模式更新布局：移动端保持纯歌词，桌面端切换为 Apple Music 全窗口双栏沉浸舞台。 */
     private void applyPureLyricsMode() {
-        if (desktopHero != null) {
-            desktopHero.setVisible(!pureLyricsMode);
-            desktopHero.setManaged(!pureLyricsMode);
+        if (layoutMode.isMobile()) {
+            if (lyricsMetaBox != null) {
+                lyricsMetaBox.setVisible(!pureLyricsMode);
+                lyricsMetaBox.setManaged(!pureLyricsMode);
+            }
+            if (artworkDimmer != null) {
+                artworkDimmer.setOpacity(pureLyricsMode ? 0.48 : 1.0);
+            }
+            if (artworkImageView != null) {
+                artworkImageView.setOpacity(pureLyricsMode ? 0.16 : 0.34);
+            }
+            if (lyricsShell != null) {
+                StackPane.setMargin(
+                        lyricsShell, pureLyricsMode ? new Insets(2, 0, 0, 0) : Insets.EMPTY);
+            }
+            return;
         }
-        if (lyricsMetaBox != null) {
-            lyricsMetaBox.setVisible(!pureLyricsMode);
-            lyricsMetaBox.setManaged(!pureLyricsMode);
+
+        if (nowPlayingContainer == null || artworkTile == null || lyricsMetaBox == null) {
+            return;
         }
-        if (artworkDimmer != null && layoutMode.isMobile()) {
-            artworkDimmer.setOpacity(pureLyricsMode ? 0.48 : 1.0);
+        if (pureLyricsMode) {
+            setDesktopArtworkSize(268, 44);
+            lyricsMetaBox.setAlignment(Pos.CENTER);
+            titleLabel.setAlignment(Pos.CENTER);
+            artistLabel.setAlignment(Pos.CENTER);
+            sourceRow.setAlignment(Pos.CENTER);
+            if (playbackContextLabel != null) playbackContextLabel.setAlignment(Pos.CENTER);
+            if (spectrumWaveView != null) spectrumWaveView.setCentered(true);
+
+            if (immersiveLeftPane == null) {
+                immersiveLeftPane = new VBox(22);
+                immersiveLeftPane.getStyleClass().add("immersive-left-pane");
+                immersiveLeftPane.setAlignment(Pos.CENTER);
+                immersiveLeftPane.setMinWidth(280);
+                immersiveLeftPane.setPrefWidth(360);
+                immersiveLeftPane.setMaxWidth(420);
+            }
+            if (immersiveStage == null) {
+                immersiveStage = new HBox(48);
+                immersiveStage.getStyleClass().add("immersive-stage");
+                immersiveStage.setAlignment(Pos.CENTER);
+                VBox.setVgrow(immersiveStage, Priority.ALWAYS);
+            }
+            if (desktopHero != null) desktopHero.getChildren().clear();
+            immersiveLeftPane.getChildren().setAll(artworkTile, lyricsMetaBox);
+            immersiveStage.getChildren().setAll(immersiveLeftPane, lyricsShell);
+            HBox.setHgrow(lyricsShell, Priority.ALWAYS);
+            nowPlayingContainer.getChildren().setAll(immersiveStage);
+            nowPlayingContainer.setPadding(new Insets(36, 56, 28, 56));
+
+            if (centerSlot != null && immersiveOverlay != null && contentPane != null) {
+                centerSlot.getChildren().remove(contentPane);
+                if (!immersiveOverlay.getChildren().contains(contentPane)) {
+                    immersiveOverlay.getChildren().setAll(contentPane);
+                }
+                immersiveOverlay.setVisible(true);
+                immersiveOverlay.setManaged(true);
+                if (mainSplitPane != null) {
+                    mainSplitPane.setVisible(false);
+                    mainSplitPane.setManaged(false);
+                }
+                if (desktopTopBar != null) {
+                    desktopTopBar.setVisible(false);
+                    desktopTopBar.setManaged(false);
+                }
+                if (desktopWindowRoot != null
+                        && !desktopWindowRoot.getStyleClass().contains("immersive-mode")) {
+                    desktopWindowRoot.getStyleClass().add("immersive-mode");
+                }
+                if (contentClip != null) {
+                    contentClip.setArcWidth(0);
+                    contentClip.setArcHeight(0);
+                }
+            }
+        } else {
+            setDesktopArtworkSize(144, 36);
+            lyricsMetaBox.setAlignment(Pos.CENTER_LEFT);
+            titleLabel.setAlignment(Pos.CENTER_LEFT);
+            artistLabel.setAlignment(Pos.CENTER_LEFT);
+            sourceRow.setAlignment(Pos.CENTER_LEFT);
+            if (playbackContextLabel != null) playbackContextLabel.setAlignment(Pos.CENTER_LEFT);
+            if (spectrumWaveView != null) spectrumWaveView.setCentered(false);
+
+            if (immersiveLeftPane != null) immersiveLeftPane.getChildren().clear();
+            if (immersiveStage != null) immersiveStage.getChildren().clear();
+            if (desktopHero != null) {
+                desktopHero.getChildren().setAll(artworkTile, lyricsMetaBox);
+            }
+            nowPlayingContainer.getChildren().setAll(desktopHero, lyricsShell);
+            nowPlayingContainer.setPadding(new Insets(24));
+
+            if (centerSlot != null && immersiveOverlay != null && contentPane != null) {
+                immersiveOverlay.getChildren().remove(contentPane);
+                immersiveOverlay.setVisible(false);
+                immersiveOverlay.setManaged(false);
+                if (!centerSlot.getChildren().contains(contentPane)) {
+                    centerSlot.getChildren().setAll(contentPane);
+                }
+                if (mainSplitPane != null) {
+                    mainSplitPane.setVisible(true);
+                    mainSplitPane.setManaged(true);
+                }
+                if (desktopTopBar != null) {
+                    desktopTopBar.setVisible(true);
+                    desktopTopBar.setManaged(true);
+                }
+                if (desktopWindowRoot != null) {
+                    desktopWindowRoot.getStyleClass().remove("immersive-mode");
+                }
+                if (contentClip != null) {
+                    contentClip.setArcWidth(20);
+                    contentClip.setArcHeight(20);
+                }
+            }
+        }
+        refreshLyricCellStyles();
+    }
+
+    private void setDesktopArtworkSize(double size, double arc) {
+        if (artworkTile != null) {
+            artworkTile.setMinSize(size, size);
+            artworkTile.setPrefSize(size, size);
+            artworkTile.setMaxSize(size, size);
         }
         if (artworkImageView != null) {
-            artworkImageView.setOpacity(
-                    layoutMode.isMobile() ? (pureLyricsMode ? 0.16 : 0.34) : 1.0);
+            artworkImageView.setFitWidth(size);
+            artworkImageView.setFitHeight(size);
         }
-        if (lyricsShell != null) {
-            StackPane.setMargin(
-                    lyricsShell, pureLyricsMode ? new Insets(2, 0, 0, 0) : Insets.EMPTY);
+        if (artworkClip != null) {
+            artworkClip.setWidth(size);
+            artworkClip.setHeight(size);
+            artworkClip.setArcWidth(arc);
+            artworkClip.setArcHeight(arc);
         }
     }
 
@@ -986,9 +1273,24 @@ public final class MusicPlayerApp extends Application {
     private void updateLyricsToolbarState() {
         toggleToolbarButtonState(lyricsLockButton, lyricsAutoScrollLocked);
         toggleToolbarButtonState(pureLyricsButton, pureLyricsMode);
+        toggleToolbarButtonState(spectrumToggleButton, spectrumVisible);
         if (lyricsLockButton != null) {
-            lyricsLockButton.setText(lyricsAutoScrollLocked ? "🔒" : "🔓");
+            if (layoutMode.isMobile()) {
+                lyricsLockButton.setText(lyricsAutoScrollLocked ? "🔒" : "🔓");
+            } else {
+                lyricsLockButton.setGraphic(
+                        lyricsAutoScrollLocked ? UiIcons.lock(13) : UiIcons.unlock(13));
+            }
             lyricsLockButton.setTooltip(new Tooltip(lyricsAutoScrollLocked ? "已锁定歌词滚动" : "自动滚动已开启"));
+        }
+        if (pureLyricsButton != null && !layoutMode.isMobile()) {
+            pureLyricsButton.setGraphic(
+                    pureLyricsMode ? UiIcons.collapse(14) : UiIcons.expand(14));
+            pureLyricsButton.setTooltip(
+                    new Tooltip(pureLyricsMode ? "退出沉浸模式 (ESC)" : "全屏沉浸模式"));
+        }
+        if (lyricsToolbar != null && lyricsShell != null && !layoutMode.isMobile() && !lyricsShell.isHover()) {
+            animateToolbarOpacity(restingToolbarOpacity());
         }
     }
 
@@ -1197,7 +1499,7 @@ public final class MusicPlayerApp extends Application {
         previewingOnlineResult = false;
         currentTrack = track;
         if (playbackContextLabel != null) playbackContextLabel.setText("正在播放");
-        playbackControls.setPlaying(false);
+        updatePlaybackVisualState(false);
         if (mobileViews != null) {
             mobileViews.select(MobileViewSwitcher.Section.NOW_PLAYING);
         }
@@ -1254,6 +1556,37 @@ public final class MusicPlayerApp extends Application {
             MediaPlayer created = new MediaPlayer(media);
             mediaPlayer = created;
             created.setVolume(volumeSlider.getValue());
+            created.setAudioSpectrumInterval(0.05);
+            created.setAudioSpectrumNumBands(32);
+            created.setAudioSpectrumThreshold(-65);
+            created.setAudioSpectrumListener(
+                    (timestamp, duration, magnitudes, phases) -> {
+                        if (mediaPlayer != created
+                                || closing
+                                || layoutMode.isMobile()
+                                || !isPlaybackActive) return;
+                        smoothedAudioEnergy =
+                                DominantColorExtractor.smoothEnergy(
+                                        smoothedAudioEnergy, magnitudes, -65f);
+                        if (artworkGlowEffect != null) {
+                            artworkGlowEffect.setRadius(34.0 + smoothedAudioEnergy * 24.0);
+                            artworkGlowEffect.setColor(
+                                    Color.color(
+                                            currentAccentColor.getRed(),
+                                            currentAccentColor.getGreen(),
+                                            currentAccentColor.getBlue(),
+                                            Math.min(1.0, 0.56 + smoothedAudioEnergy * 0.28)));
+                        }
+                        if (playbackControls != null) {
+                            playbackControls.setAudioEnergy(smoothedAudioEnergy);
+                        }
+                        if (playlistPane != null) {
+                            playlistPane.setAudioEnergy(smoothedAudioEnergy);
+                        }
+                        if (spectrumWaveView != null && spectrumVisible) {
+                            spectrumWaveView.updateSpectrum(magnitudes, -65f);
+                        }
+                    });
             created.currentTimeProperty()
                     .addListener(
                             (o, ot, nt) -> {
@@ -1269,15 +1602,15 @@ public final class MusicPlayerApp extends Application {
                     });
             created.setOnPlaying(
                     () -> {
-                        if (mediaPlayer == created) playbackControls.setPlaying(true);
+                        if (mediaPlayer == created) updatePlaybackVisualState(true);
                     });
             created.setOnPaused(
                     () -> {
-                        if (mediaPlayer == created) playbackControls.setPlaying(false);
+                        if (mediaPlayer == created) updatePlaybackVisualState(false);
                     });
             created.setOnStopped(
                     () -> {
-                        if (mediaPlayer == created) playbackControls.setPlaying(false);
+                        if (mediaPlayer == created) updatePlaybackVisualState(false);
                     });
             created.setOnEndOfMedia(
                     () -> {
@@ -1530,10 +1863,14 @@ public final class MusicPlayerApp extends Application {
     private void updateDurationLabel() {
         if (mediaPlayer == null) {
             timeLabel.setText("00:00 / 00:00");
+            playbackControls.setTotalDurationSeconds(0.0);
             return;
         }
         Duration c = mediaPlayer.getCurrentTime(), t = mediaPlayer.getTotalDuration();
         timeLabel.setText(formatTime(c) + " / " + formatTime(t));
+        double totalSeconds =
+                t != null && !t.isUnknown() && t.greaterThan(Duration.ZERO) ? t.toSeconds() : 0.0;
+        playbackControls.setTotalDurationSeconds(totalSeconds);
     }
 
     /** 把有效播放时长格式化为分秒文字，无效时长使用零值显示。 */
@@ -1569,18 +1906,21 @@ public final class MusicPlayerApp extends Application {
 
     /** 将当前歌词模型交给界面，并重新建立时间轴或文本布局。 */
     private void showLyrics(Lyrics lyrics) {
+        stopLyricScrollAnimation();
         currentLyrics = lyrics;
         lyricTimeline = new app.musicplayer.lyrics.LyricTimeline(lyrics.lines());
         lyricRows.setAll(lyrics.lines().stream().map(LyricLine::text).toList());
         sourceLabel.setText("歌词来源：" + lyrics.source());
+        activeLyricIndex = (!lyricRows.isEmpty() && (layoutMode.isMobile() || lyrics.timed())) ? 0 : -1;
         if (lyricsView != null) {
-            if (!lyricRows.isEmpty() && (layoutMode.isMobile() || lyrics.timed())) {
+            if (activeLyricIndex >= 0) {
                 lyricsView.getSelectionModel().select(0);
                 lyricsView.scrollTo(0);
             } else {
                 lyricsView.getSelectionModel().clearSelection();
             }
         }
+        refreshLyricCellStyles();
         if (lyricsView != null) {
             lyricsView.refresh();
         }
@@ -1630,27 +1970,62 @@ public final class MusicPlayerApp extends Application {
         artworkPresenter.show(url);
     }
 
-    /** 响应封面色板提取结果，为各色团着色并同步封面阴影环境光。 */
+    /** 响应封面色板提取结果，使用 700ms 渐变平滑过渡流光色板，并同步全域主题强调色。 */
     private void applyAmbientGlow(Color[] palette) {
         if (!Platform.isFxApplicationThread()) {
             Platform.runLater(() -> applyAmbientGlow(palette));
             return;
         }
-        Color primary =
+        Color[] target =
                 palette != null && palette.length > 0
-                        ? palette[0]
-                        : DominantColorExtractor.DEFAULT_AMBIENT_COLOR;
+                        ? palette.clone()
+                        : DominantColorExtractor.extractPalette(null);
+        Color primary = target[0];
+        currentAccentColor = DominantColorExtractor.deriveAccent(primary);
+
+        if (layoutMode == null || !layoutMode.isMobile()) {
+            Color accent = DominantColorExtractor.deriveAccent(primary);
+            Color glow = DominantColorExtractor.deriveAccentGlow(primary);
+            if (desktopWindowRoot != null) {
+                desktopWindowRoot.setStyle(
+                        String.format(
+                                Locale.ROOT,
+                                "-app-accent: %s; -app-accent-glow: %s;",
+                                toHex(accent),
+                                toHex(glow)));
+            }
+            if (playbackControls != null) playbackControls.setAccentColor(primary);
+            if (playlistPane != null) playlistPane.setAccentColor(primary);
+            if (spectrumWaveView != null) spectrumWaveView.setAccentColors(accent, glow);
+            refreshLyricCellStyles();
+        }
 
         if (glowBlobs != null) {
-            for (int i = 0; i < glowBlobs.size(); i++) {
-                Color tint =
-                        palette != null && palette.length > 0
-                                ? palette[i % palette.length]
-                                : primary;
-                glowBlobs
-                        .get(i)
-                        .setBackground(
-                                blobFill(BLOB_CX[i], BLOB_CY[i], tint, BLOB_ALPHA[i]));
+            if (ambientTransition != null) {
+                ambientTransition.stop();
+                ambientTransition = null;
+            }
+            if (currentAmbientPalette == null) {
+                currentAmbientPalette = target;
+                renderAmbientPalette(target);
+            } else {
+                Color[] from = currentAmbientPalette.clone();
+                ambientTransition =
+                        new Transition() {
+                            {
+                                setCycleDuration(Duration.millis(700));
+                                setInterpolator(Interpolator.EASE_BOTH);
+                            }
+
+                            @Override
+                            protected void interpolate(double frac) {
+                                Color[] mixed =
+                                        DominantColorExtractor.interpolatePalette(from, target, frac);
+                                currentAmbientPalette = mixed;
+                                renderAmbientPalette(mixed);
+                            }
+                        };
+                ambientTransition.play();
             }
         } else if (contentPane != null) {
             // 移动预览模式没有色团层，保留整面渐变底色。
@@ -1662,17 +2037,40 @@ public final class MusicPlayerApp extends Application {
                             (int) Math.round(primary.getGreen() * 255),
                             (int) Math.round(primary.getBlue() * 255)));
         }
+    }
 
+    /** 将指定色板立即渲染到流光色团及桌面封面环境光阴影。 */
+    private void renderAmbientPalette(Color[] palette) {
+        if (palette == null || palette.length == 0) return;
+        Color primary = palette[0];
+        if (glowBlobs != null) {
+            for (int i = 0; i < glowBlobs.size(); i++) {
+                Color tint = palette[i % palette.length];
+                glowBlobs
+                        .get(i)
+                        .setBackground(blobFill(BLOB_CX[i], BLOB_CY[i], tint, BLOB_ALPHA[i]));
+            }
+        }
         if (artworkTile != null && (layoutMode == null || !layoutMode.isMobile())) {
-            DropShadow glow =
-                    new DropShadow(
-                            BlurType.GAUSSIAN,
-                            Color.color(primary.getRed(), primary.getGreen(), primary.getBlue(), 0.60),
-                            40,
-                            0.18,
-                            0,
-                            4);
-            artworkTile.setEffect(glow);
+            if (artworkGlowEffect == null) {
+                artworkGlowEffect =
+                        new DropShadow(
+                                BlurType.GAUSSIAN,
+                                Color.color(
+                                        primary.getRed(),
+                                        primary.getGreen(),
+                                        primary.getBlue(),
+                                        0.56),
+                                36,
+                                0.18,
+                                0,
+                                4);
+                artworkTile.setEffect(artworkGlowEffect);
+            } else {
+                double alpha = Math.min(1.0, 0.56 + smoothedAudioEnergy * 0.26);
+                artworkGlowEffect.setColor(
+                        Color.color(primary.getRed(), primary.getGreen(), primary.getBlue(), alpha));
+            }
         }
     }
 
@@ -1752,6 +2150,13 @@ public final class MusicPlayerApp extends Application {
                                             blob.opacityProperty(), 1.0, Interpolator.EASE_BOTH)));
             pulse.setAutoReverse(true);
             pulse.setCycleCount(Animation.INDEFINITE);
+            double initialRate = isPlaybackActive ? 1.0 : 0.20;
+            driftX.setRate(initialRate);
+            driftY.setRate(initialRate);
+            pulse.setRate(initialRate);
+            glowTimelines.add(driftX);
+            glowTimelines.add(driftY);
+            glowTimelines.add(pulse);
             driftX.play();
             driftY.play();
             pulse.play();
@@ -1799,18 +2204,344 @@ public final class MusicPlayerApp extends Application {
         highlightLyric(sel);
     }
 
-    /** 选中当前活动歌词行，并按滚动锁定设置决定是否滚动。 */
+    /** 选中当前活动歌词行，并按滚动锁定设置决定是否平滑滚动居中。 */
     private void highlightLyric(int sel) {
         if (lyricsAutoScrollLocked
                 || previewingOnlineResult
                 || currentLyrics == null
                 || !currentLyrics.timed()) return;
-        if (lyricsView.getSelectionModel().getSelectedIndex() != sel) {
-            if (sel < 0) lyricsView.getSelectionModel().clearSelection();
-            else {
+        if (lyricsView.getSelectionModel().getSelectedIndex() != sel || activeLyricIndex != sel) {
+            if (sel < 0) {
+                activeLyricIndex = -1;
+                lyricsView.getSelectionModel().clearSelection();
+            } else {
+                activeLyricIndex = sel;
                 lyricsView.getSelectionModel().select(sel);
-                lyricsView.scrollTo(Math.max(0, sel - 4));
+                if (layoutMode.isMobile()) {
+                    lyricsView.scrollTo(Math.max(0, sel - 4));
+                } else {
+                    smoothScrollLyricsTo(sel);
+                }
             }
+            refreshLyricCellStyles();
+        }
+    }
+
+    /** 刷新可见歌词行的景深透明度和发光状态。 */
+    private void refreshLyricCellStyles() {
+        for (LyricRowCell cell : activeLyricCells) {
+            cell.updateDepthStyle();
+        }
+    }
+
+    /** 单击带时间戳的歌词行跳转到对应播放位置。 */
+    private void seekToLyricIndex(int index) {
+        if (mediaPlayer == null || currentLyrics == null || index < 0 || index >= currentLyrics.lines().size()) {
+            return;
+        }
+        LyricLine line = currentLyrics.lines().get(index);
+        if (!line.timed()) {
+            return;
+        }
+        Duration target = Duration.millis(line.time().toMillis());
+        mediaPlayer.seek(target);
+        int resolved = lyricTimeline.seek(line.time().toMillis());
+        if (lyricsAutoScrollLocked) {
+            int nextIndex = resolved >= 0 ? resolved : index;
+            activeLyricIndex = nextIndex;
+            lyricsView.getSelectionModel().select(nextIndex);
+            refreshLyricCellStyles();
+        } else {
+            highlightLyric(resolved >= 0 ? resolved : index);
+        }
+    }
+
+    /** 平滑缓动歌词滚动条，将当前高亮歌词带到舒适的视觉中上部。 */
+    private void smoothScrollLyricsTo(int index) {
+        if (lyricsView == null) return;
+        ScrollBar vbar = null;
+        for (javafx.scene.Node node : lyricsView.lookupAll(".scroll-bar")) {
+            if (node instanceof ScrollBar sb
+                    && sb.getOrientation() == Orientation.VERTICAL
+                    && sb.isVisible()) {
+                vbar = sb;
+                break;
+            }
+        }
+        if (vbar == null || lyricRows.size() <= 1 || lyricsView.getHeight() <= 0) {
+            lyricsView.scrollTo(Math.max(0, index - 4));
+            return;
+        }
+        double estimatedRowHeight = Math.max(38.0, lyricsFontSize * 2.25 + 14.0);
+        double visibleRows = Math.max(3.0, lyricsView.getHeight() / estimatedRowHeight);
+        double maxOffset = Math.max(1.0, lyricRows.size() - visibleRows);
+        double targetStart = index - visibleRows * 0.36;
+        double fraction = clamp(targetStart / maxOffset, 0.0, 1.0);
+        double targetValue = vbar.getMin() + fraction * (vbar.getMax() - vbar.getMin());
+
+        stopLyricScrollAnimation();
+        lyricScrollTimeline =
+                new Timeline(
+                        new KeyFrame(
+                                Duration.millis(340),
+                                new KeyValue(
+                                        vbar.valueProperty(),
+                                        targetValue,
+                                        Interpolator.SPLINE(0.22, 1.0, 0.36, 1.0))));
+        lyricScrollTimeline.play();
+    }
+
+    private static String toHex(Color color) {
+        Color c = color == null ? DominantColorExtractor.DEFAULT_AMBIENT_COLOR : color;
+        return String.format(
+                Locale.ROOT,
+                "#%02X%02X%02X",
+                (int) Math.round(c.getRed() * 255),
+                (int) Math.round(c.getGreen() * 255),
+                (int) Math.round(c.getBlue() * 255));
+    }
+
+    private void bindLyricsScrollFade() {
+        if (lyricsScrollFadeBound || lyricsView == null) return;
+        for (javafx.scene.Node node : lyricsView.lookupAll(".scroll-bar")) {
+            if (node instanceof ScrollBar sb && sb.getOrientation() == Orientation.VERTICAL) {
+                sb.valueProperty().addListener((obs, ov, nv) -> refreshLyricCellStyles());
+                lyricsScrollFadeBound = true;
+                break;
+            }
+        }
+    }
+
+    private void stopLyricScrollAnimation() {
+        if (lyricScrollTimeline != null) {
+            lyricScrollTimeline.stop();
+            lyricScrollTimeline = null;
+        }
+    }
+
+    private double restingToolbarOpacity() {
+        return (lyricsAutoScrollLocked || pureLyricsMode) ? 0.62 : 0.36;
+    }
+
+    private void animateToolbarOpacity(double target) {
+        if (lyricsToolbar == null) return;
+        FadeTransition fade = new FadeTransition(Duration.millis(180), lyricsToolbar);
+        fade.setToValue(target);
+        fade.setInterpolator(Interpolator.EASE_OUT);
+        fade.play();
+    }
+
+    private void playArtworkRevealAnimation() {
+        artworkImageView.setOpacity(0.0);
+        artworkImageView.setScaleX(0.94);
+        artworkImageView.setScaleY(0.94);
+        FadeTransition fade = new FadeTransition(Duration.millis(260), artworkImageView);
+        fade.setFromValue(0.0);
+        fade.setToValue(1.0);
+        fade.setInterpolator(Interpolator.EASE_OUT);
+        ScaleTransition scale = new ScaleTransition(Duration.millis(260), artworkImageView);
+        scale.setToX(1.0);
+        scale.setToY(1.0);
+        scale.setInterpolator(Interpolator.EASE_OUT);
+        fade.play();
+        scale.play();
+    }
+
+    private void updatePlaybackVisualState(boolean playing) {
+        isPlaybackActive = playing;
+        if (playbackControls != null) {
+            playbackControls.setPlaying(playing);
+        }
+        if (playlistPane != null) {
+            playlistPane.setPlaying(playing);
+        }
+        if (spectrumWaveView != null) {
+            spectrumWaveView.setPlaying(playing);
+        }
+        if (layoutMode != null && layoutMode.isMobile()) {
+            return;
+        }
+        if (artworkTile != null) {
+            ScaleTransition scale = new ScaleTransition(Duration.millis(300), artworkTile);
+            scale.setToX(playing ? 1.03 : 0.96);
+            scale.setToY(playing ? 1.03 : 0.96);
+            scale.setInterpolator(Interpolator.EASE_OUT);
+            scale.play();
+        }
+        double targetRate = playing ? 1.0 : 0.20;
+        for (Timeline timeline : glowTimelines) {
+            timeline.setRate(targetRate);
+        }
+        if (glowBlobHost != null) {
+            FadeTransition fade = new FadeTransition(Duration.millis(350), glowBlobHost);
+            fade.setToValue(playing ? 1.0 : 0.62);
+            fade.setInterpolator(Interpolator.EASE_BOTH);
+            fade.play();
+        }
+        if (!playing) {
+            smoothedAudioEnergy = 0.0;
+            if (playbackControls != null) playbackControls.setAudioEnergy(0.0);
+            if (playlistPane != null) playlistPane.setAudioEnergy(0.0);
+            if (artworkGlowEffect != null) {
+                artworkGlowEffect.setRadius(36.0);
+                if (currentAmbientPalette != null && currentAmbientPalette.length > 0) {
+                    Color p = currentAmbientPalette[0];
+                    artworkGlowEffect.setColor(Color.color(p.getRed(), p.getGreen(), p.getBlue(), 0.56));
+                }
+            }
+        }
+    }
+
+    /** 桌面端景深歌词行控件：支持距离衰减透明度、当前行柔光与点击跳转。 */
+    private final class LyricRowCell extends ListCell<String> {
+        private final Label lineLabel = new Label();
+        private final Label timeHint = new Label();
+        private final HBox row = new HBox(10, lineLabel, timeHint);
+
+        private LyricRowCell() {
+            activeLyricCells.add(this);
+            lineLabel.setWrapText(true);
+            lineLabel.setMinWidth(0);
+            lineLabel.setMaxWidth(Double.MAX_VALUE);
+            HBox.setHgrow(lineLabel, Priority.ALWAYS);
+
+            timeHint.getStyleClass().add("lyric-time-hint");
+            timeHint.setOpacity(0.0);
+            timeHint.setMinWidth(Region.USE_PREF_SIZE);
+
+            row.setAlignment(Pos.CENTER_LEFT);
+            row.prefWidthProperty().bind(lyricsView.widthProperty().subtract(42));
+            hoverProperty().addListener((obs, oldVal, hovered) -> updateDepthStyle());
+            setOnMouseClicked(
+                    event -> {
+                        if (event.getButton() == MouseButton.PRIMARY
+                                && event.getClickCount() == 1
+                                && !isEmpty()) {
+                            seekToLyricIndex(getIndex());
+                        }
+                    });
+        }
+
+        @Override
+        protected void updateItem(String item, boolean empty) {
+            super.updateItem(item, empty);
+            getStyleClass().remove("lyric-line-hoverable");
+            if (empty || item == null) {
+                setText(null);
+                setGraphic(null);
+                timeHint.setText(null);
+                timeHint.setOpacity(0.0);
+                return;
+            }
+            lineLabel.setText(item);
+            setText(null);
+            setGraphic(row);
+            updateDepthStyle();
+        }
+
+        private void updateDepthStyle() {
+            if (isEmpty() || getItem() == null) return;
+            int idx = getIndex();
+            boolean timedLine =
+                    currentLyrics != null
+                            && idx >= 0
+                            && idx < currentLyrics.lines().size()
+                            && currentLyrics.lines().get(idx).timed();
+
+            if (timedLine) {
+                if (!getStyleClass().contains("lyric-line-hoverable")) {
+                    getStyleClass().add("lyric-line-hoverable");
+                }
+                long secs = Math.max(0, currentLyrics.lines().get(idx).time().toSeconds());
+                timeHint.setText("%02d:%02d".formatted(secs / 60, secs % 60));
+            } else {
+                getStyleClass().remove("lyric-line-hoverable");
+                timeHint.setText(null);
+            }
+
+            boolean timedMode =
+                    currentLyrics != null && currentLyrics.timed() && activeLyricIndex >= 0;
+            double baseOpacity;
+            double size = lyricsFontSize + (pureLyricsMode ? 3.0 : 0.0);
+            String weight = "500";
+            String colorHex = "#F4F7FB";
+            DropShadow glow = null;
+            int dist = Integer.MAX_VALUE;
+
+            if (timedMode) {
+                dist = Math.abs(idx - activeLyricIndex);
+                if (dist == 0) {
+                    size += 3.5;
+                    weight = "800";
+                    colorHex = "#FFFFFF";
+                    baseOpacity = 1.0;
+                    glow =
+                            new DropShadow(
+                                    BlurType.GAUSSIAN,
+                                    Color.color(
+                                            currentAccentColor.getRed(),
+                                            currentAccentColor.getGreen(),
+                                            currentAccentColor.getBlue(),
+                                            0.55),
+                                    12,
+                                    0.25,
+                                    0,
+                                    0);
+                } else if (dist == 1) {
+                    weight = "600";
+                    baseOpacity = 0.62;
+                } else if (dist == 2) {
+                    baseOpacity = 0.38;
+                } else {
+                    weight = "400";
+                    baseOpacity = 0.22;
+                }
+            } else {
+                colorHex = "#DCE6F1";
+                baseOpacity = 0.72;
+            }
+
+            double edgeFactor = edgeFadeFactor();
+            double fadedOpacity =
+                    dist == 0
+                            ? Math.max(0.78, edgeFactor) * baseOpacity
+                            : baseOpacity * edgeFactor;
+            boolean hoveredTimed = timedLine && isHover();
+            double finalOpacity = hoveredTimed ? Math.max(fadedOpacity, 0.92) : fadedOpacity;
+            lineLabel.setStyle(
+                    String.format(
+                            Locale.US,
+                            "-fx-font-size: %.1fpx; -fx-font-weight: %s; -fx-text-fill: %s;",
+                            size,
+                            weight,
+                            colorHex));
+            lineLabel.setOpacity(finalOpacity);
+            lineLabel.setEffect(glow);
+            timeHint.setOpacity(hoveredTimed ? 0.85 : 0.0);
+        }
+
+        private double edgeFadeFactor() {
+            if (lyricsView == null || getScene() == null || lyricsView.getHeight() <= 0) {
+                return 1.0;
+            }
+            var cellBounds = localToScene(getLayoutBounds());
+            var viewBounds = lyricsView.localToScene(lyricsView.getLayoutBounds());
+            if (cellBounds == null || viewBounds == null) {
+                return 1.0;
+            }
+            double cellCenterY = (cellBounds.getMinY() + cellBounds.getMaxY()) * 0.5;
+            double relY = cellCenterY - viewBounds.getMinY();
+            double viewH = viewBounds.getHeight();
+            double fadeZone = Math.min(56.0, viewH * 0.16);
+            if (fadeZone <= 1.0) {
+                return 1.0;
+            }
+            double minDist = Math.min(relY, viewH - relY);
+            if (minDist >= fadeZone) {
+                return 1.0;
+            }
+            double ratio = clamp(minDist / fadeZone, 0.0, 1.0);
+            return 0.10 + 0.90 * ratio;
         }
     }
 
@@ -1821,7 +2552,7 @@ public final class MusicPlayerApp extends Application {
             message = "当前文件编码不受支持，建议换成 mp3 / m4a";
         }
         statusLabel.setText("播放失败：" + message);
-        playbackControls.setPlaying(false);
+        updatePlaybackVisualState(false);
         showLyrics(Lyrics.empty("当前文件无法播放或编码不受支持"));
     }
 
@@ -1908,7 +2639,7 @@ public final class MusicPlayerApp extends Application {
                                                 playlistPane.setCurrentTrack(null);
                                                 playbackControls.setTrackInfo(null, null);
                                                 playbackControls.setQualityBadge(null, false);
-                                                playbackControls.setPlaying(false);
+                                                updatePlaybackVisualState(false);
                                                 titleLabel.setText("未播放歌曲");
                                                 artistLabel.setText("当前歌曲已从歌单和缓存移除");
                                                 timeLabel.setText("00:00 / 00:00");
@@ -1939,10 +2670,18 @@ public final class MusicPlayerApp extends Application {
     private void disposePlayer() {
         if (lyricsController != null) lyricsController.invalidate();
         playbackRequestId++;
+        smoothedAudioEnergy = 0.0;
+        if (playbackControls != null && !closing) {
+            playbackControls.setTotalDurationSeconds(0.0);
+        }
         if (mediaPlayer != null) {
+            mediaPlayer.setAudioSpectrumListener(null);
             mediaPlayer.stop();
             mediaPlayer.dispose();
             mediaPlayer = null;
+        }
+        if (!closing && playbackControls != null) {
+            updatePlaybackVisualState(false);
         }
         if (playbackResolution != null) {
             playbackResolution.close();

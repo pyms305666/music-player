@@ -2,21 +2,29 @@ package app.musicplayer.ui;
 
 import app.musicplayer.model.OnlineTrackInfo;
 
+import javafx.animation.Animation;
+import javafx.animation.Interpolator;
+import javafx.animation.KeyFrame;
+import javafx.animation.KeyValue;
+import javafx.animation.Timeline;
 import javafx.application.Platform;
 import javafx.collections.ObservableList;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
+import javafx.scene.control.ContentDisplay;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.ListView;
 import javafx.scene.control.ProgressIndicator;
 import javafx.scene.control.SplitPane;
 import javafx.scene.control.TextField;
+import javafx.scene.control.Tooltip;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
+import javafx.util.Duration;
 
 import java.util.function.Consumer;
 import java.util.prefs.Preferences;
@@ -47,6 +55,7 @@ public final class OnlineDrawer extends HBox {
     private SplitPane splitPane;
     private boolean expanded;
     private boolean syncingDivider;
+    private Timeline drawerAnimation;
     private Consumer<Boolean> expandedChanged;
 
     /** 初始化本类型的状态和依赖；生命周期与资源归属见类型说明。 */
@@ -61,6 +70,11 @@ public final class OnlineDrawer extends HBox {
 
         Label header = new Label("在线下载");
         header.getStyleClass().add("section-title");
+        closeButton.setText(null);
+        closeButton.setGraphic(UiIcons.close(14));
+        closeButton.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
+        closeButton.setTooltip(new Tooltip("收起在线搜索"));
+        closeButton.setAccessibleText("收起在线搜索");
         closeButton.getStyleClass().add("online-close-button");
         closeButton.setOnAction(event -> toggle());
         HBox headerRow = new HBox(header);
@@ -136,7 +150,7 @@ public final class OnlineDrawer extends HBox {
         setMinWidth(COLLAPSED_WIDTH);
         setPrefWidth(EXPANDED_PREF_WIDTH);
         setMaxWidth(EXPANDED_MAX_WIDTH);
-        applyState(false);
+        applyState(false, false);
     }
 
     /** 把抽屉或组件接到指定布局和窗口。 */
@@ -168,12 +182,14 @@ public final class OnlineDrawer extends HBox {
                         ? expandedDividerPosition(windowWidth, left)
                         : collapsedDividerPosition(windowWidth, left);
         setDividerPositions(left, right);
-        applyState(false);
+        applyState(false, false);
     }
 
     /** 根据窗口或设备的可用尺寸调整布局或封面大小。 */
     public void applyResponsiveLayout(double windowWidth) {
-        if (!expanded) {
+        if (!expanded
+                && (drawerAnimation == null
+                        || drawerAnimation.getStatus() != Animation.Status.RUNNING)) {
             syncDivider(windowWidth);
         }
     }
@@ -269,28 +285,91 @@ public final class OnlineDrawer extends HBox {
             preferences.putDouble(PREF_DIVIDER_RIGHT, positions[1]);
         }
         expanded = !expanded;
-        applyState(true);
+        applyState(true, true);
         if (expandedChanged != null) expandedChanged.accept(expanded);
     }
 
-    /** 将保存或计算出的状态应用到实际控件。 */
-    private void applyState(boolean persist) {
+    /** 将保存或计算出的状态应用到实际控件；支持无闪烁瞬时恢复与弹性滑出动画。 */
+    private void applyState(boolean persist, boolean animate) {
         if (persist) {
             preferences.putBoolean(PREF_EXPANDED, expanded);
         }
-        content.setVisible(expanded);
-        content.setManaged(expanded);
-        content.setPrefWidth(expanded ? EXPANDED_PREF_WIDTH : 0);
-        content.setMinWidth(expanded ? 240 : 0);
-        content.setMaxWidth(expanded ? Double.MAX_VALUE : 0);
-        content.setOpacity(expanded ? 1.0 : 0.0);
-
-        setMinWidth(expanded ? EXPANDED_MIN_WIDTH : COLLAPSED_WIDTH);
-        setPrefWidth(expanded ? EXPANDED_PREF_WIDTH : COLLAPSED_WIDTH);
-        setMaxWidth(expanded ? EXPANDED_MAX_WIDTH : COLLAPSED_WIDTH);
+        if (drawerAnimation != null) {
+            drawerAnimation.stop();
+            drawerAnimation = null;
+        }
         getStyleClass().removeAll("online-panel-expanded", "online-panel-collapsed");
         getStyleClass().add(expanded ? "online-panel-expanded" : "online-panel-collapsed");
-        syncDivider(currentWindowWidth());
+
+        if (!animate || !hasDividers() || getScene() == null) {
+            syncingDivider = false;
+            content.setVisible(expanded);
+            content.setManaged(expanded);
+            content.setPrefWidth(expanded ? EXPANDED_PREF_WIDTH : 0);
+            content.setMinWidth(expanded ? 240 : 0);
+            content.setMaxWidth(expanded ? Double.MAX_VALUE : 0);
+            content.setOpacity(expanded ? 1.0 : 0.0);
+
+            setMinWidth(expanded ? EXPANDED_MIN_WIDTH : COLLAPSED_WIDTH);
+            setPrefWidth(expanded ? EXPANDED_PREF_WIDTH : COLLAPSED_WIDTH);
+            setMaxWidth(expanded ? EXPANDED_MAX_WIDTH : COLLAPSED_WIDTH);
+            syncDivider(currentWindowWidth());
+            return;
+        }
+
+        var divider = splitPane.getDividers().get(1);
+        double left = clamp(splitPane.getDividerPositions()[0], 0.19, 0.36);
+        double targetRight =
+                expanded
+                        ? expandedDividerPosition(currentWindowWidth(), left)
+                        : collapsedDividerPosition(currentWindowWidth(), left);
+        Interpolator springEase = Interpolator.SPLINE(0.22, 1.0, 0.36, 1.0);
+        syncingDivider = true;
+
+        if (expanded) {
+            content.setVisible(true);
+            content.setManaged(true);
+            content.setMinWidth(0);
+            content.setPrefWidth(EXPANDED_PREF_WIDTH);
+            content.setMaxWidth(Double.MAX_VALUE);
+            setMinWidth(0);
+            setPrefWidth(EXPANDED_PREF_WIDTH);
+            setMaxWidth(EXPANDED_MAX_WIDTH);
+
+            drawerAnimation =
+                    new Timeline(
+                            new KeyFrame(
+                                    Duration.millis(240),
+                                    new KeyValue(divider.positionProperty(), targetRight, springEase),
+                                    new KeyValue(content.opacityProperty(), 1.0, springEase)));
+            drawerAnimation.setOnFinished(
+                    event -> {
+                        setMinWidth(EXPANDED_MIN_WIDTH);
+                        syncingDivider = false;
+                    });
+            drawerAnimation.play();
+        } else {
+            setMinWidth(0);
+            content.setMinWidth(0);
+            drawerAnimation =
+                    new Timeline(
+                            new KeyFrame(
+                                    Duration.millis(220),
+                                    new KeyValue(divider.positionProperty(), targetRight, springEase),
+                                    new KeyValue(content.opacityProperty(), 0.0, springEase)));
+            drawerAnimation.setOnFinished(
+                    event -> {
+                        content.setVisible(false);
+                        content.setManaged(false);
+                        content.setPrefWidth(0);
+                        content.setMinWidth(0);
+                        content.setMaxWidth(0);
+                        setPrefWidth(COLLAPSED_WIDTH);
+                        setMaxWidth(COLLAPSED_WIDTH);
+                        syncingDivider = false;
+                    });
+            drawerAnimation.play();
+        }
     }
 
     /** 记录分隔条位置，供下次恢复布局。 */

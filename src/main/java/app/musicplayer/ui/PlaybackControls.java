@@ -1,8 +1,13 @@
 package app.musicplayer.ui;
 
+import app.musicplayer.artwork.DominantColorExtractor;
 import app.musicplayer.model.PlayMode;
 import app.musicplayer.model.Track;
 
+import javafx.animation.FadeTransition;
+import javafx.animation.Interpolator;
+import javafx.animation.ScaleTransition;
+import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
 import javafx.collections.ObservableList;
 import javafx.geometry.Bounds;
@@ -12,10 +17,13 @@ import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
+import javafx.scene.control.ContentDisplay;
 import javafx.scene.control.Label;
 import javafx.scene.control.Separator;
 import javafx.scene.control.Slider;
 import javafx.scene.control.Tooltip;
+import javafx.scene.effect.BlurType;
+import javafx.scene.effect.DropShadow;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.input.MouseButton;
@@ -25,11 +33,19 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
+import javafx.scene.paint.Color;
+import javafx.stage.Popup;
+import javafx.stage.Window;
+import javafx.util.Duration;
 
+import java.util.Locale;
 import java.util.function.DoubleConsumer;
 
 /** 底部播放控制栏，统一管理进度条、音量条和传输按钮的稳定尺寸。 */
 public final class PlaybackControls extends VBox {
+    private static final Color DEFAULT_ACCENT_START = Color.web("#4FA5FF");
+    private static final Color DEFAULT_ACCENT_END = Color.web("#2CE6E6");
+
     private final Button playPauseButton = new Button("▶");
     private final Slider progressSlider = new Slider(0, 1, 0);
     private final Slider volumeSlider = new Slider(0, 1, 0.75);
@@ -40,7 +56,17 @@ public final class PlaybackControls extends VBox {
     private final ImageView trackThumbView = new ImageView();
     private final Label trackThumbPlaceholder = new Label("♫");
     private final StackPane trackThumbBox = new StackPane(trackThumbPlaceholder, trackThumbView);
+    private final boolean mobileMode;
+
     private boolean seeking;
+    private double totalDurationSeconds;
+    private double lastNonZeroVolume = 0.75;
+    private Color accentStart = DEFAULT_ACCENT_START;
+    private Color accentEnd = DEFAULT_ACCENT_END;
+    private DropShadow playButtonGlow;
+    private Button volumeButton;
+    private Popup seekPreviewPopup;
+    private Label seekPreviewLabel;
 
     /** 初始化本类型的状态和依赖；生命周期与资源归属见类型说明。 */
     public PlaybackControls(
@@ -53,12 +79,47 @@ public final class PlaybackControls extends VBox {
             boolean mobileMode,
             ComboBox<PlayMode> playModeBox) {
         super(8);
+        this.mobileMode = mobileMode;
 
         Button previousButton = controlButton("⏮", previousAction, "上一首");
         playPauseButton.getStyleClass().addAll("primary-button", "control-button", "play-button");
         playPauseButton.setTooltip(new Tooltip("播放 / 暂停"));
+        playPauseButton.setAccessibleText("播放 / 暂停");
         playPauseButton.setOnAction(event -> playPauseAction.run());
         Button nextButton = controlButton("⏭", nextAction, "下一首");
+
+        if (!mobileMode) {
+            previousButton.setText(null);
+            previousButton.setGraphic(UiIcons.previous(16));
+            previousButton.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
+            previousButton.setAccessibleText("上一首");
+
+            playPauseButton.setText(null);
+            playPauseButton.setGraphic(UiIcons.play(18));
+            playPauseButton.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
+
+            nextButton.setText(null);
+            nextButton.setGraphic(UiIcons.next(16));
+            nextButton.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
+            nextButton.setAccessibleText("下一首");
+
+            playButtonGlow =
+                    new DropShadow(
+                            BlurType.GAUSSIAN,
+                            Color.color(
+                                    accentEnd.getRed(),
+                                    accentEnd.getGreen(),
+                                    accentEnd.getBlue(),
+                                    0.45),
+                            14,
+                            0.2,
+                            0,
+                            2);
+            playPauseButton.setEffect(playButtonGlow);
+            installSpringInteraction(previousButton, 1.08, 0.92);
+            installSpringInteraction(playPauseButton, 1.07, 0.93);
+            installSpringInteraction(nextButton, 1.08, 0.92);
+        }
 
         trackThumbView.setFitWidth(38);
         trackThumbView.setFitHeight(38);
@@ -69,6 +130,11 @@ public final class PlaybackControls extends VBox {
         thumbClip.setArcHeight(12);
         trackThumbView.setClip(thumbClip);
         trackThumbPlaceholder.getStyleClass().add("player-track-thumb-icon");
+        if (!mobileMode) {
+            trackThumbPlaceholder.setText(null);
+            trackThumbPlaceholder.setGraphic(UiIcons.musicNote(16));
+            trackThumbPlaceholder.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
+        }
         trackThumbBox.getStyleClass().add("player-track-thumb");
         trackThumbBox.setMinSize(38, 38);
         trackThumbBox.setPrefSize(38, 38);
@@ -102,8 +168,23 @@ public final class PlaybackControls extends VBox {
         transportGroup.getStyleClass().add("transport-group");
         transportGroup.setAlignment(Pos.CENTER);
 
-        Label volumeLabel = new Label("🔊");
-        volumeLabel.getStyleClass().add("volume-icon");
+        Node volumeIndicator;
+        if (mobileMode) {
+            Label volumeLabel = new Label("🔊");
+            volumeLabel.getStyleClass().add("volume-icon");
+            volumeIndicator = volumeLabel;
+        } else {
+            volumeButton = new Button();
+            volumeButton.getStyleClass().add("volume-button");
+            volumeButton.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
+            volumeButton.setFocusTraversable(false);
+            volumeButton.setTooltip(new Tooltip("静音 / 恢复音量"));
+            volumeButton.setAccessibleText("静音 / 恢复音量");
+            updateVolumeIcon(volumeSlider.getValue());
+            volumeButton.setOnAction(event -> toggleMute());
+            volumeIndicator = volumeButton;
+        }
+
         volumeSlider.getStyleClass().add("volume-slider");
         volumeSlider.setMinWidth(72);
         volumeSlider.setPrefWidth(96);
@@ -111,11 +192,20 @@ public final class PlaybackControls extends VBox {
         volumeSlider
                 .valueProperty()
                 .addListener(
-                        (observable, oldValue, newValue) ->
-                                volumeAction.accept(newValue.doubleValue()));
+                        (observable, oldValue, newValue) -> {
+                            double val = newValue.doubleValue();
+                            if (val > 0.001) {
+                                lastNonZeroVolume = val;
+                            }
+                            if (!mobileMode) {
+                                updateVolumeIcon(val);
+                                applySliderTrackFill(volumeSlider);
+                            }
+                            volumeAction.accept(val);
+                        });
         enableDirectPointerInput(volumeSlider, false, null);
 
-        HBox volumeGroup = new HBox(8, volumeLabel, volumeSlider);
+        HBox volumeGroup = new HBox(8, volumeIndicator, volumeSlider);
         volumeGroup.getStyleClass().add("volume-group");
         volumeGroup.setAlignment(Pos.CENTER_LEFT);
         volumeGroup.setMinWidth(148);
@@ -199,6 +289,10 @@ public final class PlaybackControls extends VBox {
             setMinHeight(100);
             setPrefHeight(100);
             setMaxHeight(100);
+
+            installTrackFillSync(progressSlider);
+            installTrackFillSync(volumeSlider);
+            installSeekPreviewPopup();
         }
 
         playPauseButton.disableProperty().bind(Bindings.isEmpty(tracks));
@@ -255,9 +349,20 @@ public final class PlaybackControls extends VBox {
     /** 更新控制栏缩略图。 */
     public void setArtwork(Image image) {
         if (image != null) {
+            boolean changed = trackThumbView.getImage() != image;
             trackThumbView.setImage(image);
             trackThumbView.setVisible(true);
             trackThumbPlaceholder.setVisible(false);
+            if (!mobileMode && changed) {
+                trackThumbView.setOpacity(0.0);
+                FadeTransition fade = new FadeTransition(Duration.millis(200), trackThumbView);
+                fade.setFromValue(0.0);
+                fade.setToValue(1.0);
+                fade.setInterpolator(Interpolator.EASE_OUT);
+                fade.play();
+            } else {
+                trackThumbView.setOpacity(1.0);
+            }
         } else {
             trackThumbView.setImage(null);
             trackThumbView.setVisible(false);
@@ -267,7 +372,54 @@ public final class PlaybackControls extends VBox {
 
     /** 根据实际播放状态切换播放或暂停按钮外观。 */
     public void setPlaying(boolean playing) {
-        playPauseButton.setText(playing ? "⏸" : "▶");
+        if (mobileMode) {
+            playPauseButton.setText(playing ? "⏸" : "▶");
+        } else {
+            playPauseButton.setGraphic(playing ? UiIcons.pause(18) : UiIcons.play(18));
+        }
+    }
+
+    /** 更新当前曲目总时长（秒），用于桌面进度条悬停时间预览气泡。 */
+    public void setTotalDurationSeconds(double totalSeconds) {
+        this.totalDurationSeconds =
+                Double.isFinite(totalSeconds) && totalSeconds > 0 ? totalSeconds : 0.0;
+        if (this.totalDurationSeconds <= 0.0) {
+            hideSeekPreview();
+        }
+    }
+
+    /** 同步封面提取的主题色到桌面播放按钮、进度条和音量条。 */
+    public void setAccentColor(Color primary) {
+        if (mobileMode) {
+            return;
+        }
+        this.accentStart = DominantColorExtractor.deriveAccent(primary);
+        this.accentEnd = DominantColorExtractor.deriveAccentGlow(primary);
+        applySliderTrackFill(progressSlider);
+        applySliderTrackFill(volumeSlider);
+        playPauseButton.setStyle(
+                String.format(
+                        Locale.ROOT,
+                        "-fx-background-color: linear-gradient(to bottom right, %s, %s);",
+                        toHex(accentStart),
+                        toHex(accentEnd)));
+        updatePlayButtonGlow(0.0);
+    }
+
+    /** 根据实时音频低频能量微调播放按钮外发光呼吸强度。 */
+    public void setAudioEnergy(double energy) {
+        if (mobileMode || playButtonGlow == null) {
+            return;
+        }
+        double clamped = Double.isFinite(energy) ? Math.max(0.0, Math.min(1.0, energy)) : 0.0;
+        updatePlayButtonGlow(clamped);
+    }
+
+    /** 隐藏悬浮预览气泡，供窗口关闭或失焦时调用。 */
+    public void hideSeekPreview() {
+        if (seekPreviewPopup != null && seekPreviewPopup.isShowing()) {
+            seekPreviewPopup.hide();
+        }
     }
 
     /** 检查用户是否正在拖动进度，避免自动刷新覆盖手动操作。 */
@@ -320,6 +472,10 @@ public final class PlaybackControls extends VBox {
 
     /** 将指针位置映射到滑块范围并更新对应值。 */
     private static void updateSliderFromPointer(Slider slider, MouseEvent event) {
+        slider.setValue(sliderValueAtPointer(slider, event.getSceneX()));
+    }
+
+    private static double sliderValueAtPointer(Slider slider, double sceneX) {
         Node visibleTrack = slider.lookup(".track");
         Bounds trackBounds;
         double trackStart;
@@ -334,13 +490,8 @@ public final class PlaybackControls extends VBox {
             trackStart = trackBounds.getMinX() + capRadius;
             trackLength = Math.max(0, trackBounds.getWidth() - capRadius * 2.0);
         }
-        slider.setValue(
-                valueAtPosition(
-                        event.getSceneX(),
-                        trackStart,
-                        trackLength,
-                        slider.getMin(),
-                        slider.getMax()));
+        return valueAtPosition(
+                sceneX, trackStart, trackLength, slider.getMin(), slider.getMax());
     }
 
     /** 将指针位置映射到滑块范围并更新对应值。 */
@@ -359,6 +510,186 @@ public final class PlaybackControls extends VBox {
         }
         double fraction = Math.max(0, Math.min(1, (pointerPosition - trackStart) / trackLength));
         return minimum + fraction * (maximum - minimum);
+    }
+
+    private void toggleMute() {
+        if (volumeSlider.getValue() > 0.001) {
+            lastNonZeroVolume = volumeSlider.getValue();
+            volumeSlider.setValue(0.0);
+        } else {
+            volumeSlider.setValue(lastNonZeroVolume > 0.05 ? lastNonZeroVolume : 0.75);
+        }
+    }
+
+    private void updateVolumeIcon(double volume) {
+        if (volumeButton == null) {
+            return;
+        }
+        if (volume <= 0.001) {
+            volumeButton.setGraphic(UiIcons.volumeMute(15));
+        } else if (volume < 0.5) {
+            volumeButton.setGraphic(UiIcons.volumeLow(15));
+        } else {
+            volumeButton.setGraphic(UiIcons.volumeHigh(15));
+        }
+    }
+
+    private void installTrackFillSync(Slider slider) {
+        slider.valueProperty().addListener((obs, oldVal, newVal) -> applySliderTrackFill(slider));
+        slider.skinProperty()
+                .addListener((obs, oldSkin, newSkin) -> Platform.runLater(() -> applySliderTrackFill(slider)));
+        Platform.runLater(() -> applySliderTrackFill(slider));
+    }
+
+    private void applySliderTrackFill(Slider slider) {
+        if (mobileMode) {
+            return;
+        }
+        Node track = slider.lookup(".track");
+        if (track == null) {
+            return;
+        }
+        double span = slider.getMax() - slider.getMin();
+        double fraction = span > 0 ? (slider.getValue() - slider.getMin()) / span : 0.0;
+        double pct = Math.max(0.0, Math.min(100.0, fraction * 100.0));
+        String startHex = toHex(accentStart);
+        String endHex = toHex(accentEnd);
+        track.setStyle(
+                String.format(
+                        Locale.ROOT,
+                        "-fx-background-color: linear-gradient(to right, %s 0%%, %s %.2f%%, rgba(255, 255, 255, 0.14) %.2f%%, rgba(255, 255, 255, 0.14) 100%%);",
+                        startHex,
+                        endHex,
+                        pct,
+                        pct));
+    }
+
+    private void installSeekPreviewPopup() {
+        seekPreviewLabel = new Label("00:00");
+        seekPreviewLabel.getStyleClass().add("seek-preview-pill");
+        seekPreviewLabel.setMouseTransparent(true);
+
+        seekPreviewPopup = new Popup();
+        seekPreviewPopup.setAutoHide(false);
+        seekPreviewPopup.setConsumeAutoHidingEvents(false);
+        seekPreviewPopup.getContent().add(seekPreviewLabel);
+
+        progressSlider.addEventHandler(MouseEvent.MOUSE_MOVED, this::showOrMoveSeekPreview);
+        progressSlider.addEventHandler(MouseEvent.MOUSE_DRAGGED, this::showOrMoveSeekPreview);
+        progressSlider.addEventHandler(MouseEvent.MOUSE_EXITED, event -> hideSeekPreview());
+
+        progressSlider
+                .sceneProperty()
+                .addListener(
+                        (obs, oldScene, newScene) -> {
+                            if (newScene == null) {
+                                hideSeekPreview();
+                                return;
+                            }
+                            newScene.windowProperty()
+                                    .addListener(
+                                            (wObs, oldWin, newWin) -> bindWindowHide(newWin));
+                            bindWindowHide(newScene.getWindow());
+                        });
+    }
+
+    private void bindWindowHide(Window window) {
+        if (window == null) {
+            hideSeekPreview();
+            return;
+        }
+        window.focusedProperty()
+                .addListener(
+                        (obs, oldVal, focused) -> {
+                            if (!focused) hideSeekPreview();
+                        });
+        window.showingProperty()
+                .addListener(
+                        (obs, oldVal, showing) -> {
+                            if (!showing) hideSeekPreview();
+                        });
+    }
+
+    private void showOrMoveSeekPreview(MouseEvent event) {
+        if (totalDurationSeconds <= 0.0
+                || progressSlider.getScene() == null
+                || progressSlider.getScene().getWindow() == null
+                || !progressSlider.getScene().getWindow().isShowing()) {
+            hideSeekPreview();
+            return;
+        }
+        double value = sliderValueAtPointer(progressSlider, event.getSceneX());
+        double span = progressSlider.getMax() - progressSlider.getMin();
+        double fraction = span > 0 ? (value - progressSlider.getMin()) / span : 0.0;
+        double seconds = Math.max(0.0, Math.min(totalDurationSeconds, fraction * totalDurationSeconds));
+        long wholeSeconds = Math.round(seconds);
+        seekPreviewLabel.setText("%02d:%02d".formatted(wholeSeconds / 60, wholeSeconds % 60));
+
+        Bounds sliderBounds = progressSlider.localToScreen(progressSlider.getLayoutBounds());
+        if (sliderBounds == null) {
+            return;
+        }
+        double pillWidth = seekPreviewLabel.getWidth() > 0 ? seekPreviewLabel.getWidth() : 48.0;
+        double x = event.getScreenX() - pillWidth / 2.0;
+        double y = sliderBounds.getMinY() - 32.0;
+        if (!seekPreviewPopup.isShowing()) {
+            seekPreviewPopup.show(progressSlider.getScene().getWindow(), x, y);
+            if (seekPreviewPopup.getScene() != null
+                    && seekPreviewPopup.getScene().getStylesheets().isEmpty()) {
+                seekPreviewPopup
+                        .getScene()
+                        .getStylesheets()
+                        .setAll(progressSlider.getScene().getStylesheets());
+            }
+        } else {
+            seekPreviewPopup.setX(x);
+            seekPreviewPopup.setY(y);
+        }
+    }
+
+    private void updatePlayButtonGlow(double energy) {
+        if (playButtonGlow == null) {
+            return;
+        }
+        double alpha = Math.max(0.0, Math.min(1.0, 0.42 + energy * 0.30));
+        playButtonGlow.setColor(
+                Color.color(accentEnd.getRed(), accentEnd.getGreen(), accentEnd.getBlue(), alpha));
+        playButtonGlow.setRadius(14.0 + energy * 10.0);
+    }
+
+    private static void installSpringInteraction(
+            Button button, double hoverScale, double pressScale) {
+        button.hoverProperty()
+                .addListener(
+                        (obs, oldVal, hovered) -> {
+                            if (!button.isPressed()) {
+                                animateScale(button, hovered ? hoverScale : 1.0);
+                            }
+                        });
+        button.pressedProperty()
+                .addListener(
+                        (obs, oldVal, pressed) ->
+                                animateScale(
+                                        button,
+                                        pressed ? pressScale : (button.isHover() ? hoverScale : 1.0)));
+    }
+
+    private static void animateScale(Node node, double target) {
+        ScaleTransition transition = new ScaleTransition(Duration.millis(110), node);
+        transition.setToX(target);
+        transition.setToY(target);
+        transition.setInterpolator(Interpolator.EASE_OUT);
+        transition.play();
+    }
+
+    private static String toHex(Color color) {
+        Color c = color == null ? DEFAULT_ACCENT_START : color;
+        return String.format(
+                Locale.ROOT,
+                "#%02X%02X%02X",
+                (int) Math.round(c.getRed() * 255),
+                (int) Math.round(c.getGreen() * 255),
+                (int) Math.round(c.getBlue() * 255));
     }
 
     /** 创建统一外观及提示的播放控制按钮。 */

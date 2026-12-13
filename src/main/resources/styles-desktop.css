@@ -28,9 +28,20 @@
 }
 
 .desktop-root .top-bar {
-    -fx-background-color: -app-surface;
+    -fx-background-color: linear-gradient(to bottom, #161E2B, #121823);
     -fx-border-color: transparent transparent -app-border transparent;
     -fx-border-width: 0 0 1 0;
+}
+
+.desktop-brand-badge {
+    -fx-background-color: linear-gradient(to bottom right, -app-accent, -app-accent-glow);
+    -fx-background-radius: 8px;
+    -fx-alignment: center;
+    -fx-effect: dropshadow(gaussian, rgba(79, 165, 255, 0.35), 8, 0.2, 0, 1);
+}
+
+.desktop-brand-badge .ui-icon {
+    -fx-fill: #0B0E14;
 }
 
 .desktop-app-title {
@@ -171,9 +182,59 @@
     -fx-border-width: 0 0 0 3;
 }
 
+.desktop-root .playlist-view .list-cell.currently-playing {
+    -fx-background-color: linear-gradient(to right, rgba(79, 165, 255, 0.16), rgba(44, 230, 230, 0.06));
+}
+
+.desktop-root .playlist-view .list-cell.currently-playing .playlist-track-title {
+    -fx-text-fill: #FFFFFF;
+    -fx-font-weight: 700;
+}
+
 .desktop-root .combo-box > .list-cell:filled:selected {
     -fx-background-color: transparent;
     -fx-border-color: transparent;
+}
+
+.desktop-root .combo-box-popup > .list-view {
+    -fx-background-color: #17202E;
+    -fx-control-inner-background: #17202E;
+    -fx-background-insets: 0;
+    -fx-border-insets: 0;
+    -fx-background-radius: 10px;
+    -fx-border-color: rgba(255, 255, 255, 0.14);
+    -fx-border-width: 1;
+    -fx-border-radius: 10px;
+    -fx-padding: 4;
+    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.55), 16, 0.25, 0, 6);
+}
+
+.desktop-root .combo-box-popup .list-view .list-cell {
+    -fx-background-color: transparent;
+    -fx-text-fill: -app-text;
+    -fx-border-color: transparent;
+    -fx-border-width: 0;
+    -fx-background-radius: 7px;
+    -fx-border-radius: 7px;
+    -fx-padding: 8 12;
+}
+
+.desktop-root .combo-box-popup .list-view .list-cell:filled:hover {
+    -fx-background-color: #243144;
+    -fx-text-fill: #FFFFFF;
+}
+
+.desktop-root .combo-box-popup .list-view .list-cell:filled:selected,
+.desktop-root .combo-box-popup .list-view .list-cell:filled:selected:hover {
+    -fx-background-color: #233B59;
+    -fx-text-fill: #FFFFFF;
+    -fx-border-color: transparent;
+    -fx-border-width: 0;
+}
+
+.desktop-root .combo-box-popup .list-view .list-cell:focused {
+    -fx-border-color: transparent;
+    -fx-border-width: 0;
 }
 
 .desktop-root .sort-direction-button {
@@ -220,21 +281,26 @@
 }
 
 .desktop-root .artwork-tile {
-    -fx-background-color:
-        radial-gradient(center 50% 50%, radius 50%, #151A24 0%, #11151E 48%, #1A2230 49%, #121620 50%, #1E2738 68%, #121620 69%, #151A24 100%),
-        radial-gradient(center 50% 50%, radius 22%, #0B0E14 0%, #101520 80%, rgba(44, 230, 230, 0.4) 95%, transparent 100%);
-    -fx-background-radius: 50%;
-    -fx-border-color: rgba(44, 230, 230, 0.25);
-    -fx-border-width: 1.5px;
-    -fx-border-radius: 50%;
-    -fx-effect: dropshadow(gaussian, rgba(44, 230, 230, 0.25), 20, 0.15, 0, 4);
+    -fx-background-color: linear-gradient(to bottom right, #1D2738, #111622);
+    -fx-background-radius: 18px;
+    -fx-border-color: rgba(255, 255, 255, 0.14);
+    -fx-border-width: 1px;
+    -fx-border-radius: 18px;
+    -fx-effect: dropshadow(gaussian, rgba(44, 230, 230, 0.25), 24, 0.16, 0, 6);
     -fx-alignment: center;
 }
 
-.desktop-root .artwork-placeholder {
-    -fx-text-fill: #2CE6E6;
-    -fx-font-size: 40px;
-    -fx-effect: dropshadow(gaussian, rgba(44, 230, 230, 0.6), 10, 0.3, 0, 0);
+.desktop-root .artwork-sheen {
+    -fx-background-color: linear-gradient(to bottom right, rgba(255, 255, 255, 0.14) 0%, transparent 45%, rgba(0, 0, 0, 0.18) 100%);
+    -fx-background-radius: 18px;
+    -fx-border-color: rgba(255, 255, 255, 0.14);
+    -fx-border-width: 1px;
+    -fx-border-radius: 18px;
+}
+
+.desktop-root .artwork-placeholder .ui-icon {
+    -fx-fill: -app-accent-glow;
+    -fx-effect: dropshadow(gaussian, rgba(44, 230, 230, 0.55), 10, 0.3, 0, 0);
 }
 
 .desktop-root .artwork-background {
@@ -263,35 +329,64 @@
     -fx-text-fill: -app-secondary;
 }
 
-.desktop-root .lyrics-shell,
-.desktop-root .lyrics-view {
-    -fx-background-color: #0E131C;
-    -fx-border-color: -app-border;
+.desktop-root .lyrics-shell {
+    -fx-background-color: rgba(11, 14, 20, 0.30);
+    -fx-border-color: rgba(255, 255, 255, 0.11) rgba(255, 255, 255, 0.06) rgba(255, 255, 255, 0.04) rgba(255, 255, 255, 0.06);
     -fx-border-width: 1;
-    -fx-background-radius: 10px;
-    -fx-border-radius: 10px;
+    -fx-background-radius: 16px;
+    -fx-border-radius: 16px;
+    -fx-padding: 4;
+}
+
+.desktop-root .lyrics-view {
+    -fx-background-color: transparent;
+    -fx-control-inner-background: transparent;
+    -fx-border-color: transparent;
+    -fx-padding: 14 10 14 10;
 }
 
 .desktop-root .lyrics-view .list-cell {
-    -fx-text-fill: rgba(255, 255, 255, 0.45);
-    -fx-padding: 9 12;
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-background-radius: 10px;
+    -fx-border-radius: 10px;
+    -fx-padding: 9 14;
+}
+
+.desktop-root .lyrics-view .list-cell:filled:hover {
+    -fx-background-color: transparent;
+}
+
+.desktop-root .lyrics-view .list-cell.lyric-line-hoverable {
+    -fx-cursor: hand;
+}
+
+.desktop-root .lyrics-view .list-cell.lyric-line-hoverable:hover {
+    -fx-background-color: rgba(255, 255, 255, 0.07);
 }
 
 .desktop-root .lyrics-view .list-cell:filled:selected {
     -fx-background-color: transparent;
-    -fx-text-fill: #FFFFFF;
-    -fx-font-weight: 700;
-    -fx-effect: dropshadow(gaussian, rgba(255, 255, 255, 0.5), 10, 0.35, 0, 0);
+    -fx-border-color: transparent;
+}
+
+.desktop-root .lyric-time-hint {
+    -fx-text-fill: #8F9CAE;
+    -fx-font-family: "Cascadia Mono", "Consolas", monospace;
+    -fx-font-size: 11px;
+    -fx-padding: 2 6;
+    -fx-background-color: rgba(255, 255, 255, 0.08);
+    -fx-background-radius: 6px;
 }
 
 .desktop-root .lyrics-toolbar {
     -fx-alignment: center-right;
-    -fx-background-color: rgba(19, 25, 36, 0.75);
+    -fx-background-color: rgba(14, 19, 28, 0.56);
     -fx-background-radius: 20px;
-    -fx-border-color: rgba(255, 255, 255, 0.08);
+    -fx-border-color: rgba(255, 255, 255, 0.12);
     -fx-border-radius: 20px;
-    -fx-padding: 3 8 3 8;
-    -fx-spacing: 6;
+    -fx-padding: 4 8;
+    -fx-spacing: 5;
 }
 
 .desktop-root .toolbar-button {
@@ -316,10 +411,10 @@
 }
 
 .desktop-root .toolbar-button-active {
-    -fx-background-color: rgba(44, 230, 230, 0.2);
-    -fx-border-color: #2CE6E6;
+    -fx-background-color: rgba(44, 230, 230, 0.18);
+    -fx-border-color: -app-accent-glow;
     -fx-border-radius: 14px;
-    -fx-text-fill: #2CE6E6;
+    -fx-text-fill: -app-accent-glow;
 }
 
 .desktop-root .online-panel {
@@ -386,8 +481,8 @@
 }
 
 .desktop-root .controls {
-    -fx-background-color: -app-surface;
-    -fx-border-color: -app-border transparent transparent transparent;
+    -fx-background-color: linear-gradient(to bottom, #141B27, #0F141E);
+    -fx-border-color: rgba(255, 255, 255, 0.09) transparent transparent transparent;
     -fx-border-width: 1 0 0 0;
 }
 
@@ -412,9 +507,14 @@
 
 .desktop-root .song-progress-slider .track {
     -fx-pref-height: 4px;
-    -fx-background-color: linear-gradient(to right, #4FA5FF, #2CE6E6);
-    -fx-background-radius: 2px;
+    -fx-background-color: rgba(255, 255, 255, 0.14);
+    -fx-background-radius: 3px;
     -fx-background-insets: 0;
+}
+
+.desktop-root .song-progress-slider:hover .track,
+.desktop-root .volume-slider:hover .track {
+    -fx-pref-height: 6px;
 }
 
 .desktop-root .slider .thumb,
@@ -423,21 +523,27 @@
     -fx-background-color: #FFFFFF;
     -fx-background-radius: 6px;
     -fx-background-insets: 0;
-    -fx-min-width: 12px;
-    -fx-pref-width: 12px;
-    -fx-max-width: 12px;
-    -fx-min-height: 12px;
-    -fx-pref-height: 12px;
-    -fx-max-height: 12px;
+    -fx-min-width: 10px;
+    -fx-pref-width: 10px;
+    -fx-max-width: 10px;
+    -fx-min-height: 10px;
+    -fx-pref-height: 10px;
+    -fx-max-height: 10px;
     -fx-effect: dropshadow(gaussian, rgba(44, 230, 230, 0.45), 6, 0.2, 0, 0);
     -fx-cursor: hand;
 }
 
-.desktop-root .slider .thumb:hover,
-.desktop-root .song-progress-slider .thumb:hover,
-.desktop-root .volume-slider .thumb:hover {
-    -fx-background-color: #FFFFFF;
-    -fx-effect: dropshadow(gaussian, rgba(44, 230, 230, 0.8), 8, 0.35, 0, 0);
+.desktop-root .slider:hover .thumb,
+.desktop-root .song-progress-slider:hover .thumb,
+.desktop-root .volume-slider:hover .thumb {
+    -fx-min-width: 14px;
+    -fx-pref-width: 14px;
+    -fx-max-width: 14px;
+    -fx-min-height: 14px;
+    -fx-pref-height: 14px;
+    -fx-max-height: 14px;
+    -fx-background-radius: 7px;
+    -fx-effect: dropshadow(gaussian, rgba(44, 230, 230, 0.85), 10, 0.35, 0, 0);
 }
 
 .desktop-root .player-track-title {
@@ -465,14 +571,124 @@
     -fx-alignment: center;
 }
 
-.desktop-root .player-track-thumb-icon {
-    -fx-text-fill: #2CE6E6;
-    -fx-font-size: 16px;
+.desktop-root .player-track-thumb-icon .ui-icon {
+    -fx-fill: #2CE6E6;
 }
 
 .desktop-root .volume-icon {
     -fx-text-fill: -app-secondary;
     -fx-font-size: 14px;
+}
+
+.desktop-root .volume-button {
+    -fx-min-width: 28px;
+    -fx-pref-width: 28px;
+    -fx-max-width: 28px;
+    -fx-min-height: 28px;
+    -fx-pref-height: 28px;
+    -fx-max-height: 28px;
+    -fx-padding: 0;
+    -fx-background-color: transparent;
+    -fx-background-insets: 0;
+    -fx-border-color: transparent;
+    -fx-border-width: 0;
+    -fx-border-radius: 14px;
+    -fx-background-radius: 14px;
+    -fx-alignment: center;
+    -fx-cursor: hand;
+}
+
+.desktop-root .volume-button:hover {
+    -fx-background-color: rgba(255, 255, 255, 0.10);
+    -fx-border-color: transparent;
+    -fx-border-width: 0;
+}
+
+.desktop-root .volume-button:pressed,
+.desktop-root .volume-button:focused {
+    -fx-border-color: transparent;
+    -fx-border-width: 0;
+    -fx-border-radius: 14px;
+}
+
+.desktop-root .volume-button .ui-icon {
+    -fx-fill: -app-secondary;
+}
+
+.desktop-root .volume-button:hover .ui-icon {
+    -fx-fill: -app-text;
+}
+
+.desktop-root .time-label {
+    -fx-font-family: "Cascadia Mono", "Consolas", "Segoe UI Variable", monospace;
+    -fx-font-size: 12px;
+}
+
+.desktop-root .ui-icon {
+    -fx-fill: -app-text;
+}
+
+.desktop-root .toolbar-button .ui-icon,
+.desktop-root .online-close-button .ui-icon {
+    -fx-fill: -app-secondary;
+}
+
+.desktop-root .toolbar-button:hover .ui-icon,
+.desktop-root .online-close-button:hover .ui-icon {
+    -fx-fill: -app-accent-glow;
+}
+
+.desktop-root .toolbar-button-active .ui-icon {
+    -fx-fill: -app-accent-glow;
+}
+
+.desktop-root .control-button:hover .ui-icon {
+    -fx-fill: -app-accent-glow;
+}
+
+.desktop-root .play-button .ui-icon,
+.desktop-root .play-button:hover .ui-icon {
+    -fx-fill: #0B0E14;
+}
+
+.desktop-root .scroll-bar:vertical {
+    -fx-pref-width: 7px;
+    -fx-background-color: transparent;
+}
+
+.desktop-root .scroll-bar:vertical .track {
+    -fx-background-color: transparent;
+}
+
+.desktop-root .scroll-bar:vertical .thumb {
+    -fx-background-color: rgba(143, 156, 174, 0.30);
+    -fx-background-radius: 999px;
+}
+
+.desktop-root .scroll-bar:vertical .thumb:hover {
+    -fx-background-color: rgba(143, 156, 174, 0.58);
+}
+
+.desktop-root .scroll-bar:vertical .increment-button,
+.desktop-root .scroll-bar:vertical .decrement-button,
+.desktop-root .scroll-bar:vertical .increment-arrow,
+.desktop-root .scroll-bar:vertical .decrement-arrow {
+    -fx-pref-height: 0;
+    -fx-padding: 0;
+    -fx-opacity: 0;
+}
+
+.seek-preview-pill {
+    -fx-background-color: rgba(14, 19, 28, 0.92);
+    -fx-text-fill: #F4F7FB;
+    -fx-font-family: "Cascadia Mono", "Consolas", monospace;
+    -fx-font-size: 11px;
+    -fx-font-weight: 700;
+    -fx-padding: 4 9;
+    -fx-background-radius: 999px;
+    -fx-border-color: rgba(255, 255, 255, 0.16);
+    -fx-border-radius: 999px;
+    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.45), 10, 0.25, 0, 3);
 }
 
 .desktop-root .control-button {
@@ -483,7 +699,11 @@
     -fx-pref-height: 38px;
     -fx-max-height: 38px;
     -fx-background-radius: 19px;
+    -fx-background-insets: 0;
     -fx-background-color: rgba(255, 255, 255, 0.06);
+    -fx-border-color: transparent;
+    -fx-border-width: 0;
+    -fx-border-radius: 19px;
     -fx-text-fill: -app-text;
     -fx-font-size: 15px;
     -fx-cursor: hand;
@@ -493,7 +713,22 @@
 
 .desktop-root .control-button:hover {
     -fx-background-color: rgba(255, 255, 255, 0.14);
-    -fx-text-fill: #2CE6E6;
+    -fx-border-color: transparent;
+    -fx-border-width: 0;
+    -fx-text-fill: -app-accent-glow;
+}
+
+.desktop-root .control-button:pressed {
+    -fx-background-color: rgba(255, 255, 255, 0.20);
+    -fx-border-color: transparent;
+    -fx-border-width: 0;
+    -fx-border-radius: 19px;
+}
+
+.desktop-root .control-button:focused {
+    -fx-border-color: transparent;
+    -fx-border-width: 0;
+    -fx-border-radius: 19px;
 }
 
 .desktop-root .play-button {
@@ -504,7 +739,11 @@
     -fx-pref-height: 48px;
     -fx-max-height: 48px;
     -fx-background-radius: 24px;
+    -fx-background-insets: 0;
     -fx-background-color: linear-gradient(to bottom right, #4FA5FF, #2CE6E6);
+    -fx-border-color: transparent;
+    -fx-border-width: 0;
+    -fx-border-radius: 24px;
     -fx-text-fill: #0B0E14;
     -fx-font-size: 18px;
     -fx-font-weight: bold;
@@ -516,7 +755,16 @@
 
 .desktop-root .play-button:hover {
     -fx-background-color: linear-gradient(to bottom right, #6AB5FF, #45EEEE);
+    -fx-border-color: transparent;
+    -fx-border-width: 0;
     -fx-effect: dropshadow(gaussian, rgba(44, 230, 230, 0.7), 18, 0.3, 0, 2);
+}
+
+.desktop-root .play-button:pressed,
+.desktop-root .play-button:focused {
+    -fx-border-color: transparent;
+    -fx-border-width: 0;
+    -fx-border-radius: 24px;
 }
 
 .desktop-root .desktop-play-mode {
@@ -541,4 +789,69 @@
     -fx-background-radius: 4px;
     -fx-padding: 1 5 1 5;
     -fx-font-size: 10px;
+}
+
+/* Floating frosted status toast */
+.toast-pill {
+    -fx-background-color: rgba(16, 22, 34, 0.90);
+    -fx-background-radius: 999px;
+    -fx-border-color: rgba(255, 255, 255, 0.16);
+    -fx-border-width: 1;
+    -fx-border-radius: 999px;
+    -fx-padding: 8 16;
+    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.45), 18, 0.25, 0, 6);
+}
+
+.toast-dot {
+    -fx-fill: -app-accent-glow;
+}
+
+.toast-text {
+    -fx-text-fill: #F4F7FB;
+    -fx-font-size: 12px;
+    -fx-font-weight: 600;
+}
+
+.toast-pill-error {
+    -fx-border-color: rgba(255, 138, 128, 0.45);
+}
+
+.toast-pill-error .toast-dot {
+    -fx-fill: #FF8A80;
+}
+
+.toast-pill-error .toast-text {
+    -fx-text-fill: #FFDAD6;
+}
+
+/* Apple Music style full-window immersive mode */
+.desktop-root.immersive-mode .content {
+    -fx-background-radius: 0;
+}
+
+.desktop-root.immersive-mode .lyrics-shell {
+    -fx-background-color: rgba(11, 14, 20, 0.16);
+    -fx-border-color: rgba(255, 255, 255, 0.06);
+}
+
+.desktop-root.immersive-mode .controls {
+    -fx-background-color: rgba(11, 14, 20, 0.88);
+    -fx-border-color: rgba(255, 255, 255, 0.08) transparent transparent transparent;
+}
+
+.desktop-root.immersive-mode .track-title {
+    -fx-font-size: 28px;
+}
+
+.desktop-root.immersive-mode .track-artist {
+    -fx-font-size: 16px;
+}
+
+.immersive-stage {
+    -fx-alignment: center;
+}
+
+.immersive-left-pane {
+    -fx-alignment: center;
+    -fx-padding: 12 8;
 }
