@@ -10,6 +10,7 @@ import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Shader;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -25,6 +26,7 @@ import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.DecelerateInterpolator;
 import android.view.animation.LinearInterpolator;
 import android.view.inputmethod.EditorInfo;
 import android.widget.ArrayAdapter;
@@ -64,8 +66,11 @@ import androidx.recyclerview.widget.RecyclerView;
 import app.musicplayer.android.data.AndroidLibraryImporter;
 import app.musicplayer.android.data.AndroidMusicDatabase;
 import app.musicplayer.android.data.TrackEntry;
+import app.musicplayer.android.ui.AmbientFluidView;
 import app.musicplayer.android.ui.AndroidLyricsPresenter;
 import app.musicplayer.android.ui.AndroidOnlineTasks;
+import app.musicplayer.android.ui.AndroidSpectrumWaveView;
+import app.musicplayer.android.ui.AndroidThemeControls;
 import app.musicplayer.android.ui.LocalTrackList;
 import app.musicplayer.android.ui.OnlineTrackAdapter;
 import app.musicplayer.android.ui.TrackAdapter;
@@ -79,6 +84,8 @@ import app.musicplayer.online.OnlineMusicSearchService;
 import app.musicplayer.playlist.PlaylistSort;
 import app.musicplayer.playlist.SortDirection;
 import app.musicplayer.util.ArtworkUrlNormalizer;
+import app.musicplayer.util.AudioSpectrumAnalyzer;
+import app.musicplayer.util.DynamicThemeColors;
 import app.musicplayer.util.JsonSupport;
 
 import com.bumptech.glide.Glide;
@@ -87,7 +94,9 @@ import com.bumptech.glide.load.engine.GlideException;
 import com.bumptech.glide.request.RequestListener;
 import com.bumptech.glide.request.target.Target;
 import com.google.android.material.bottomnavigation.BottomNavigationView;
+import com.google.android.material.button.MaterialButton;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.google.android.material.textfield.TextInputLayout;
 import com.google.common.util.concurrent.ListenableFuture;
 
 import java.io.File;
@@ -145,13 +154,31 @@ public final class MainActivity extends AppCompatActivity {
     private TextView currentTrackBadge;
     private View artworkGlow;
     private android.widget.FrameLayout ambientBlobs;
-    /** 全页流体色团视图与它们的漂移/呼吸动画。 */
-    private final java.util.List<View> glowBlobs = new ArrayList<>();
-    private final java.util.List<ValueAnimator> blobAnimators = new ArrayList<>();
+    private AmbientFluidView ambientFluidView;
+    private AndroidSpectrumWaveView spectrumWaveView;
+    private View playButtonGlow;
+    private AndroidThemeControls.DynamicSeekBarStyle seekBarStyle;
+    private AndroidThemeControls.DynamicPlayButtonStyle playButtonStyle;
+    private @Nullable GradientDrawable artworkGlowDrawable;
+    private MaterialButton importButton;
+    private MaterialButton namedPlaylistsButton;
+    private MaterialButton downloadButton;
+    private ImageButton previousButton;
+    private ImageButton nextButton;
+    private ImageButton onlineSearchButton;
+    private TextInputLayout localSearchLayout;
+    private TextInputLayout onlineSearchLayout;
     /** 封面流光的呼吸动画；透明度与缩放缓慢脉动，营造流光氛围。 */
     private ValueAnimator glowPulse;
-    /** 无封面或取色失败时使用的默认环境光色，与桌面端默认幽蓝一致。 */
-    private static final int AMBIENT_DEFAULT_COLOR = 0x4FA5FF;
+    private float glowPulsePhase = 0.5f;
+    private double smoothedAudioEnergy;
+    private boolean isPlaybackActive;
+    private boolean spectrumConsumerAcquired;
+    private boolean spectrumLoopPosted;
+    private boolean currentTrackLossless;
+    private int currentAccentStart = DynamicThemeColors.DEFAULT_AMBIENT_RGB;
+    private int currentAccentEnd = DynamicThemeColors.DEFAULT_ACCENT_GLOW_RGB;
+    private final DecelerateInterpolator easeOut = new DecelerateInterpolator();
     private TextView lyricsText;
     private TextView currentTimeText;
     private TextView durationText;
@@ -217,6 +244,14 @@ public final class MainActivity extends AppCompatActivity {
 
         bindViews();
         lyricsPresenter = new AndroidLyricsPresenter(lyricsText, lyricsScroll);
+        lyricsPresenter.setAccentColor(currentAccentStart);
+        lyricsPresenter.setOnLineClickListener(
+                millis -> {
+                    if (player != null && player.getDuration() > 0) {
+                        player.seekTo(millis);
+                        lyricsPresenter.seek(millis);
+                    }
+                });
         lyricsPresenter.show(currentLyrics);
         configureWindowInsets();
         applyResponsiveArtworkSize();
@@ -240,6 +275,8 @@ public final class MainActivity extends AppCompatActivity {
         currentTrackBadge = findViewById(R.id.currentTrackBadge);
         artworkGlow = findViewById(R.id.artworkGlow);
         ambientBlobs = findViewById(R.id.ambientBlobs);
+        spectrumWaveView = findViewById(R.id.spectrumWaveView);
+        playButtonGlow = findViewById(R.id.playButtonGlow);
         setupAmbientBlobs();
         lyricsText = findViewById(R.id.lyricsText);
         currentTimeText = findViewById(R.id.currentTimeText);
@@ -249,21 +286,42 @@ public final class MainActivity extends AppCompatActivity {
         artworkView.setClipToOutline(true);
         lyricsScroll = findViewById(R.id.lyricsScroll);
         localSearch = findViewById(R.id.localSearch);
+        localSearchLayout = findViewById(R.id.localSearchLayout);
         onlineSearch = findViewById(R.id.onlineSearch);
+        onlineSearchLayout = findViewById(R.id.onlineSearchLayout);
         sortType = findViewById(R.id.sortType);
         sortDirection = findViewById(R.id.sortDirection);
         progressBar = findViewById(R.id.progressBar);
         verticalVolume = findViewById(R.id.verticalVolume);
         playButton = findViewById(R.id.playButton);
+        previousButton = findViewById(R.id.previousButton);
+        nextButton = findViewById(R.id.nextButton);
         modeButton = findViewById(R.id.modeButton);
         volumeButton = findViewById(R.id.volumeButton);
         muteButton = findViewById(R.id.muteButton);
         selectLyricsButton = findViewById(R.id.selectLyricsButton);
         refreshButton = findViewById(R.id.refreshLyricsButton);
+        importButton = findViewById(R.id.importButton);
+        namedPlaylistsButton = findViewById(R.id.namedPlaylistsButton);
+        downloadButton = findViewById(R.id.downloadButton);
+        onlineSearchButton = findViewById(R.id.onlineSearchButton);
         removeButton = findViewById(R.id.removeButton);
         bottomNavigation = findViewById(R.id.bottomNavigation);
         volumeDrawer = findViewById(R.id.volumeDrawer);
         volumeScrim = findViewById(R.id.volumeScrim);
+
+        seekBarStyle = new AndroidThemeControls.DynamicSeekBarStyle(progressBar);
+        playButtonStyle = new AndroidThemeControls.DynamicPlayButtonStyle(playButton, playButtonGlow);
+        if (ambientFluidView != null) {
+            ambientFluidView.setOnThemeColorListener(this::applyDynamicThemeColors);
+        }
+        AndroidThemeControls.installSpringTouch(playButton, 0.92f);
+        AndroidThemeControls.installSpringTouch(previousButton, 0.90f);
+        AndroidThemeControls.installSpringTouch(nextButton, 0.90f);
+        AndroidThemeControls.installSpringTouch(modeButton, 0.90f);
+        AndroidThemeControls.installSpringTouch(volumeButton, 0.90f);
+        AndroidThemeControls.installSpringTouch(selectLyricsButton, 0.90f);
+        AndroidThemeControls.installSpringTouch(refreshButton, 0.90f);
     }
 
     /** 按系统栏及窗口边距调整页面，避免控件被遮挡。 */
@@ -290,7 +348,7 @@ public final class MainActivity extends AppCompatActivity {
         float widthDp = getResources().getDisplayMetrics().widthPixels / density;
         float heightDp = getResources().getDisplayMetrics().heightPixels / density;
         int artworkDp = Math.round(Math.max(148f, Math.min(224f, widthDp * 0.54f)));
-        if (heightDp < 700f) artworkDp = Math.min(artworkDp, 160);
+        if (heightDp < 700f) artworkDp = Math.min(artworkDp, 144);
         artworkView.getLayoutParams().width = dp(artworkDp);
         artworkView.getLayoutParams().height = dp(artworkDp);
         artworkView.requestLayout();
@@ -504,7 +562,7 @@ public final class MainActivity extends AppCompatActivity {
                 break;
             }
         }
-        playButton.setImageResource(player.isPlaying() ? R.drawable.ic_pause : R.drawable.ic_play);
+        updatePlaybackVisualState(player.isPlaying());
     }
 
     /** 把曲库或已保存队列与后台播放服务同步。 */
@@ -544,10 +602,7 @@ public final class MainActivity extends AppCompatActivity {
                     /** 将播放器的实际播放状态同步到界面。 */
                     @Override
                     public void onIsPlayingChanged(boolean isPlaying) {
-                        playButton.setImageResource(
-                                isPlaying ? R.drawable.ic_pause : R.drawable.ic_play);
-                        playButton.setContentDescription(
-                                getString(isPlaying ? R.string.pause : R.string.play));
+                        updatePlaybackVisualState(isPlaying);
                     }
 
                     /** 切换媒体条目时同步当前歌曲及歌词。 */
@@ -572,12 +627,19 @@ public final class MainActivity extends AppCompatActivity {
                     }
                 });
 
+        updatePlaybackVisualState(player.isPlaying());
+
         progressBar.setOnSeekBarChangeListener(
                 new SeekBar.OnSeekBarChangeListener() {
-                    /** 更新用户操作的进度或音量，按控件类型分发处理。 */
+                    /** 用户拖动进度条时实时预览目标播放时间。 */
                     @Override
                     public void onProgressChanged(
-                            SeekBar seekBar, int progress, boolean fromUser) {}
+                            SeekBar seekBar, int progress, boolean fromUser) {
+                        if (fromUser && player != null && player.getDuration() > 0) {
+                            long preview = player.getDuration() * progress / seekBar.getMax();
+                            currentTimeText.setText(formatTime(preview));
+                        }
+                    }
 
                     /** 标记滑块拖动开始或结束，避免自动刷新覆盖手动位置。 */
                     @Override
@@ -625,12 +687,14 @@ public final class MainActivity extends AppCompatActivity {
         volumeDrawer.setVisibility(View.VISIBLE);
         volumeScrim.animate().alpha(1f).setDuration(180).start();
         volumeDrawer.animate().alpha(1f).translationY(0f).setDuration(180).start();
+        updateVolumeControlTints();
     }
 
     /** 显示或收起音量面板，并按参数处理动画。 */
     private void hideVolumeDrawer(boolean animated) {
         if (!volumeDrawerOpen && volumeDrawer.getVisibility() != View.VISIBLE) return;
         volumeDrawerOpen = false;
+        updateVolumeControlTints();
         volumeScrim.animate().cancel();
         volumeDrawer.animate().cancel();
         if (!animated) {
@@ -671,6 +735,21 @@ public final class MainActivity extends AppCompatActivity {
         volumeButton.setImageResource(icon);
         muteButton.setImageResource(icon);
         muteButton.setContentDescription(getString(percent == 0 ? R.string.unmute : R.string.mute));
+        updateVolumeControlTints();
+    }
+
+    private void updateVolumeControlTints() {
+        int secondary = ContextCompat.getColor(this, R.color.text_secondary);
+        if (volumeButton != null) {
+            ImageViewCompat.setImageTintList(
+                    volumeButton,
+                    ColorStateList.valueOf(volumeDrawerOpen ? currentAccentEnd : secondary));
+        }
+        if (muteButton != null) {
+            boolean muted = player != null && player.getVolume() <= 0.001f;
+            ImageViewCompat.setImageTintList(
+                    muteButton, ColorStateList.valueOf(muted ? currentAccentEnd : secondary));
+        }
     }
 
     private AndroidLibraryImporter importer;
@@ -782,29 +861,57 @@ public final class MainActivity extends AppCompatActivity {
     private void updateCurrentTrackBadge(@Nullable String pathOrFileName) {
         if (currentTrackBadge == null) return;
         if (TextUtils.isEmpty(pathOrFileName)) {
+            currentTrackLossless = false;
             currentTrackBadge.setVisibility(View.GONE);
             return;
         }
         String lower = pathOrFileName.toLowerCase(Locale.ROOT);
-        if (lower.endsWith(".flac") || lower.endsWith(".wav") || lower.endsWith(".ape") || lower.endsWith(".aiff") || lower.endsWith(".aif") || lower.endsWith(".alac")) {
+        if (lower.endsWith(".flac")
+                || lower.endsWith(".wav")
+                || lower.endsWith(".ape")
+                || lower.endsWith(".aiff")
+                || lower.endsWith(".aif")
+                || lower.endsWith(".alac")) {
+            currentTrackLossless = true;
             currentTrackBadge.setText("FLAC");
-            currentTrackBadge.setBackgroundResource(R.drawable.badge_flac_background);
-            currentTrackBadge.setTextColor(ContextCompat.getColor(this, R.color.badge_flac_text));
+            applyLosslessBadgeTheme(currentAccentEnd);
             currentTrackBadge.setVisibility(View.VISIBLE);
-        } else if (lower.endsWith(".mp3") || lower.endsWith(".m4a") || lower.endsWith(".aac") || lower.endsWith(".ogg")) {
+        } else if (lower.endsWith(".mp3")
+                || lower.endsWith(".m4a")
+                || lower.endsWith(".aac")
+                || lower.endsWith(".ogg")) {
+            currentTrackLossless = false;
             currentTrackBadge.setText("MP3");
             currentTrackBadge.setBackgroundResource(R.drawable.badge_std_background);
             currentTrackBadge.setTextColor(ContextCompat.getColor(this, R.color.badge_std_text));
             currentTrackBadge.setVisibility(View.VISIBLE);
         } else {
+            currentTrackLossless = false;
             currentTrackBadge.setVisibility(View.GONE);
         }
     }
 
+    private void applyLosslessBadgeTheme(int accentEnd) {
+        if (!currentTrackLossless || currentTrackBadge == null) {
+            return;
+        }
+        float density = getResources().getDisplayMetrics().density;
+        GradientDrawable badgeBg = new GradientDrawable();
+        badgeBg.setShape(GradientDrawable.RECTANGLE);
+        badgeBg.setCornerRadius(4f * density);
+        badgeBg.setColor(DynamicThemeColors.withAlpha(accentEnd, 0.16f));
+        currentTrackBadge.setBackground(badgeBg);
+        currentTrackBadge.setTextColor(accentEnd);
+    }
+
     /** 更新当前歌曲名称、歌手及播放标记。 */
     private void displayTrack(TrackEntry entry) {
+        AudioSpectrumBus.clear();
         titleText.setText(entry.track().title());
         artistText.setText(entry.track().artist());
+        if (trackAdapter != null) {
+            trackAdapter.setPlayingTrackKey(entry.key());
+        }
         String badgeSource = entry.fileName();
         if (TextUtils.isEmpty(badgeSource) && entry.track() != null && entry.track().path() != null) {
             badgeSource = entry.track().path().toString();
@@ -995,13 +1102,14 @@ public final class MainActivity extends AppCompatActivity {
                                     Object model,
                                     Target<Drawable> target,
                                     boolean isFirstResource) {
-                                if (!preserveExisting) {
-                                    applyAmbientPalette(defaultPalette());
+                                if (!preserveExisting && ambientFluidView != null) {
+                                    ambientFluidView.setPalette(
+                                            DynamicThemeColors.defaultPalette(), true);
                                 }
                                 return false;
                             }
 
-                            /** 加载成功时异步采样封面色板，采样完成后再更新流光与色团。 */
+                            /** 加载成功时播放渐显缩放动效并异步采样五色色板驱动 700ms 全域渐变。 */
                             @Override
                             public boolean onResourceReady(
                                     Drawable resource,
@@ -1009,20 +1117,29 @@ public final class MainActivity extends AppCompatActivity {
                                     Target<Drawable> target,
                                     DataSource dataSource,
                                     boolean isFirstResource) {
+                                playArtworkRevealAnimation();
                                 Bitmap bitmap =
                                         resource instanceof BitmapDrawable drawable
                                                 ? drawable.getBitmap()
                                                 : null;
                                 if (bitmap == null || bitmap.getWidth() <= 0) {
-                                    if (!preserveExisting) {
-                                        applyAmbientPalette(defaultPalette());
+                                    if (!preserveExisting && ambientFluidView != null) {
+                                        ambientFluidView.setPalette(
+                                                DynamicThemeColors.defaultPalette(), true);
                                     }
                                     return false;
                                 }
                                 libraryExecutor.execute(
                                         () -> {
                                             int[] palette = sampleAmbientPalette(bitmap);
-                                            runOnUiThread(() -> applyAmbientPalette(palette));
+                                            runOnUiThread(
+                                                    () -> {
+                                                        if (!isDestroyed()
+                                                                && ambientFluidView != null) {
+                                                            ambientFluidView.setPalette(
+                                                                    palette, true);
+                                                        }
+                                                    });
                                         });
                                 return false;
                             }
@@ -1030,187 +1147,229 @@ public final class MainActivity extends AppCompatActivity {
                 .into(artworkView);
     }
 
-    /** 把封面降采样为 16x16，取整体平均色与三个象限色组成流体色板。 */
+    /** 把封面降采样为 16x16 并提取五色氛围色板，规则与桌面端一致。 */
     private static int[] sampleAmbientPalette(Bitmap bitmap) {
         try {
             Bitmap small = Bitmap.createScaledBitmap(bitmap, 16, 16, true);
-            int[] palette = new int[4];
-            palette[0] = clampedRegionColor(small, 0, 0, 16, 16, AMBIENT_DEFAULT_COLOR, false);
-            palette[1] = clampedRegionColor(small, 0, 0, 8, 8, palette[0], true);
-            palette[2] = clampedRegionColor(small, 8, 0, 16, 8, palette[0], true);
-            palette[3] = clampedRegionColor(small, 0, 8, 16, 16, palette[0], true);
-            return palette;
+            int[] pixels = new int[256];
+            small.getPixels(pixels, 0, 16, 0, 0, 16, 16);
+            return DynamicThemeColors.extractPalette(pixels, 16, 16);
         } catch (Exception ignored) {
-            return defaultPalette();
+            return DynamicThemeColors.defaultPalette();
         }
     }
 
-    private static int[] defaultPalette() {
-        return new int[] {
-            AMBIENT_DEFAULT_COLOR, AMBIENT_DEFAULT_COLOR, AMBIENT_DEFAULT_COLOR, AMBIENT_DEFAULT_COLOR
-        };
-    }
-
-    /** 计算图像矩形区域的平均色并夹取；almostGray 时沿用整体色，色团用更亮的钳制区间。 */
-    private static int clampedRegionColor(
-            Bitmap small, int x0, int y0, int x1, int y1, int fallback, boolean blob) {
-        long red = 0;
-        long green = 0;
-        long blue = 0;
-        int count = 0;
-        for (int y = y0; y < y1; y++) {
-            for (int x = x0; x < x1; x++) {
-                int pixel = small.getPixel(x, y);
-                if (Color.alpha(pixel) < 25) continue;
-                red += Color.red(pixel);
-                green += Color.green(pixel);
-                blue += Color.blue(pixel);
-                count++;
-            }
-        }
-        if (count == 0) return fallback;
-        float[] hsv = new float[3];
-        Color.RGBToHSV(
-                (int) (red / count), (int) (green / count), (int) (blue / count), hsv);
-        // 近乎纯灰白的区域没有可靠色相，沿用整体色；淡色区域保留真实色相交给饱和度钳制。
-        if (hsv[1] < 0.03f) return fallback;
-        if (blob) {
-            // 色团颜色必须保持明亮鲜活：亮度压太低会在深底上完全隐身。
-            hsv[1] = Math.max(0.45f, Math.min(0.85f, hsv[1]));
-            hsv[2] = Math.max(0.50f, Math.min(0.85f, hsv[2]));
-        } else {
-            hsv[1] = Math.max(0.30f, Math.min(0.70f, hsv[1]));
-            hsv[2] = Math.max(0.15f, Math.min(0.35f, hsv[2]));
-        }
-        return Color.HSVToColor(hsv);
-    }
-
-    /** 用色板刷新封面光环与全页流体色团；光环用整体色，色团各取一个象限色。 */
-    private void applyAmbientPalette(int[] palette) {
-        if (palette == null || palette.length == 0) palette = defaultPalette();
-        applyArtworkGlow(palette[0]);
-        if (ambientBlobs == null) return;
-        for (int i = 0; i < glowBlobs.size(); i++) {
-            glowBlobs.get(i).setBackground(blobDrawable(palette[(i + 1) % palette.length]));
-        }
-    }
-
-    /** 创建全页流体色团：三个大尺寸软边色块，各自朝不同方向缓慢漂移并呼吸。 */
+    /** 创建全页五色流体氛围光效（API 31+ 叠加实时高斯模糊）与初始流光。 */
     private void setupAmbientBlobs() {
         if (ambientBlobs == null) return;
-        // 用户已允许越过性能红线：API 31+ 对色团容器做实时高斯模糊，交融更接近流体；
-        // 低版本回退到软边渐变本身，视觉接近且无额外开销。
         if (Build.VERSION.SDK_INT >= 31) {
             ambientBlobs.setRenderEffect(
                     android.graphics.RenderEffect.createBlurEffect(
-                            60f, 60f, android.graphics.Shader.TileMode.CLAMP));
+                            56f, 56f, Shader.TileMode.CLAMP));
         }
-        for (int i = 0; i < 3; i++) {
-            View blob = new View(this);
-            FrameLayout.LayoutParams params =
-                    new FrameLayout.LayoutParams(dp(420), dp(420), android.view.Gravity.CENTER);
-            blob.setLayoutParams(params);
-            blob.setBackground(blobDrawable(AMBIENT_DEFAULT_COLOR));
-            blob.setAlpha(0.55f);
-            ambientBlobs.addView(blob);
-            glowBlobs.add(blob);
-            float rangeX = dp(80) + i * dp(30);
-            float rangeY = dp(46) + i * dp(20);
-            ValueAnimator driftX = ValueAnimator.ofFloat(-rangeX, rangeX);
-            driftX.setDuration(9000L + i * 4500L);
-            driftX.setRepeatCount(ValueAnimator.INFINITE);
-            driftX.setRepeatMode(ValueAnimator.REVERSE);
-            driftX.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
-            driftX.addUpdateListener(animation -> blob.setTranslationX((float) animation.getAnimatedValue()));
-            driftX.start();
-            ValueAnimator driftY = ValueAnimator.ofFloat(-rangeY, rangeY);
-            driftY.setDuration(7600L + i * 5300L);
-            driftY.setRepeatCount(ValueAnimator.INFINITE);
-            driftY.setRepeatMode(ValueAnimator.REVERSE);
-            driftY.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
-            driftY.addUpdateListener(animation -> blob.setTranslationY((float) animation.getAnimatedValue()));
-            driftY.start();
-            ValueAnimator pulse = ValueAnimator.ofFloat(0.40f, 0.80f);
-            pulse.setDuration(3800L + i * 1100L);
-            pulse.setRepeatCount(ValueAnimator.INFINITE);
-            pulse.setRepeatMode(ValueAnimator.REVERSE);
-            pulse.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
-            pulse.addUpdateListener(animation -> blob.setAlpha((float) animation.getAnimatedValue()));
-            pulse.start();
-            blobAnimators.add(driftX);
-            blobAnimators.add(driftY);
-            blobAnimators.add(pulse);
-        }
-    }
-
-    /**
-     * 构建单个色团的软边径向渐变；色板只贡献色相，渲染统一提升到高饱和高亮度，
-     * 保证深底上的流光感（原始平均色叠加透明度后会显得灰暗）。
-     */
-    private GradientDrawable blobDrawable(int tint) {
-        float[] hsv = new float[3];
-        Color.colorToHSV(tint, hsv);
-        hsv[1] = 0.72f;
-        hsv[2] = 0.92f;
-        int color = Color.HSVToColor(hsv);
-        GradientDrawable drawable = new GradientDrawable();
-        drawable.setShape(GradientDrawable.OVAL);
-        drawable.setGradientType(GradientDrawable.RADIAL_GRADIENT);
-        drawable.setGradientCenter(0.5f, 0.5f);
-        drawable.setColors(new int[] {(0x88 << 24) | (color & 0x00FFFFFF), 0x00000000});
-        drawable.setGradientRadius(dp(210));
-        return drawable;
-    }
-
-    /** 用环境光颜色重建封面背后的径向流光层；小面积光环提亮到可见范围，默认色时即恢复初始幽蓝。 */
-    private void applyArtworkGlow(int ambientColor) {
-        if (artworkGlow == null) return;
-        // 取样色按规范压暗后适合大面积背景，直接用在小光环上会不可见，这里只对渲染色提亮。
-        float[] hsv = new float[3];
-        Color.colorToHSV(ambientColor, hsv);
-        hsv[2] = Math.max(0.45f, Math.min(0.70f, hsv[2]));
-        int glowColor = Color.HSVToColor(hsv);
-        GradientDrawable glow = new GradientDrawable();
-        glow.setShape(GradientDrawable.OVAL);
-        glow.setGradientType(GradientDrawable.RADIAL_GRADIENT);
-        glow.setGradientCenter(0.5f, 0.5f);
-        glow.setColors(
-                new int[] {(0x99 << 24) | (glowColor & 0x00FFFFFF), 0x00000000});
-        int radiusPx = artworkGlow.getWidth() > 0 ? artworkGlow.getWidth() / 2 : dp(158);
-        glow.setGradientRadius(radiusPx);
-        artworkGlow.setBackground(glow);
+        ambientFluidView = new AmbientFluidView(this);
+        ambientBlobs.removeAllViews();
+        ambientBlobs.addView(
+                ambientFluidView,
+                new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT));
         startGlowPulse();
     }
 
-    /** 启动流光呼吸动画：透明度与缩放缓慢往复，只做合成层变换，不重建渐变。 */
+    /** 将五色流光当前插值色调同步到按钮、进度条、音量条、歌词、导航与列表行。 */
+    private void applyDynamicThemeColors(int primaryRgb, int accentStart, int accentEnd) {
+        this.currentAccentStart = accentStart;
+        this.currentAccentEnd = accentEnd;
+
+        applyArtworkGlow(primaryRgb);
+        if (seekBarStyle != null) {
+            seekBarStyle.updateColors(accentStart, accentEnd);
+        }
+        if (playButtonStyle != null) {
+            playButtonStyle.updateColors(accentStart, accentEnd);
+        }
+        if (verticalVolume != null) {
+            verticalVolume.setAccentColors(accentStart, accentEnd);
+        }
+        if (spectrumWaveView != null) {
+            spectrumWaveView.setAccentColors(accentStart, accentEnd);
+        }
+        if (lyricsPresenter != null) {
+            lyricsPresenter.setAccentColor(accentStart);
+        }
+        if (trackAdapter != null) {
+            trackAdapter.setAccentColors(accentStart, accentEnd);
+        }
+        if (bottomNavigation != null) {
+            int secondary = ContextCompat.getColor(this, R.color.text_secondary);
+            ColorStateList navColors =
+                    new ColorStateList(
+                            new int[][] {
+                                new int[] {android.R.attr.state_checked}, new int[0]
+                            },
+                            new int[] {accentStart, secondary});
+            bottomNavigation.setItemIconTintList(navColors);
+            bottomNavigation.setItemTextColor(navColors);
+            bottomNavigation.setItemRippleColor(
+                    ColorStateList.valueOf(DynamicThemeColors.withAlpha(accentStart, 0.22f)));
+        }
+        ColorStateList accentTint = ColorStateList.valueOf(accentStart);
+        int ink = DynamicThemeColors.contrastInk(accentStart);
+        ColorStateList inkTint = ColorStateList.valueOf(ink);
+        updatePrimaryMaterialButton(importButton, accentTint, ink, inkTint);
+        updatePrimaryMaterialButton(namedPlaylistsButton, accentTint, ink, inkTint);
+        updatePrimaryMaterialButton(downloadButton, accentTint, ink, inkTint);
+
+        if (onlineSearchButton != null) {
+            ImageViewCompat.setImageTintList(
+                    onlineSearchButton, ColorStateList.valueOf(accentEnd));
+        }
+        if (localSearchLayout != null) {
+            localSearchLayout.setBoxStrokeColor(accentStart);
+            localSearchLayout.setHintTextColor(accentTint);
+        }
+        if (onlineSearchLayout != null) {
+            onlineSearchLayout.setBoxStrokeColor(accentStart);
+            onlineSearchLayout.setHintTextColor(accentTint);
+        }
+        applyLosslessBadgeTheme(accentEnd);
+        updatePlayModeTint();
+        updateVolumeControlTints();
+    }
+
+    private static void updatePrimaryMaterialButton(
+            @Nullable MaterialButton button,
+            ColorStateList bgTint,
+            int inkColor,
+            ColorStateList inkTint) {
+        if (button == null) {
+            return;
+        }
+        button.setBackgroundTintList(bgTint);
+        button.setTextColor(inkColor);
+        button.setIconTint(inkTint);
+    }
+
+    /** 原地更新封面背后的径向流光颜色，避免在 700ms 颜色过渡期间反复重建 Drawable。 */
+    private void applyArtworkGlow(int ambientColor) {
+        if (artworkGlow == null) return;
+        float[] hsv = new float[3];
+        Color.colorToHSV(ambientColor, hsv);
+        hsv[2] = Math.max(0.45f, Math.min(0.75f, hsv[2]));
+        int glowColor = Color.HSVToColor(hsv);
+        if (artworkGlowDrawable == null) {
+            artworkGlowDrawable = new GradientDrawable();
+            artworkGlowDrawable.setShape(GradientDrawable.OVAL);
+            artworkGlowDrawable.setGradientType(GradientDrawable.RADIAL_GRADIENT);
+            artworkGlowDrawable.setGradientCenter(0.5f, 0.5f);
+            artworkGlow.setBackground(artworkGlowDrawable);
+        }
+        artworkGlowDrawable.setColors(
+                new int[] {(0x99 << 24) | (glowColor & 0x00FFFFFF), 0x00000000});
+        int radiusPx = artworkGlow.getWidth() > 0 ? artworkGlow.getWidth() / 2 : dp(158);
+        artworkGlowDrawable.setGradientRadius(radiusPx);
+        artworkGlow.invalidate();
+    }
+
+    private void applyArtworkGlowVisual() {
+        if (artworkGlow == null) {
+            return;
+        }
+        float energy = isPlaybackActive ? (float) smoothedAudioEnergy : 0f;
+        float alpha = Math.min(1f, 0.62f + 0.22f * glowPulsePhase + energy * 0.28f);
+        float scale = 0.95f + 0.05f * glowPulsePhase + energy * 0.08f;
+        artworkGlow.setAlpha(alpha);
+        artworkGlow.setScaleX(scale);
+        artworkGlow.setScaleY(scale);
+    }
+
+    /** 启动封面光晕呼吸动画：与实时音频能量叠加合成，零 Drawable 重建。 */
     private void startGlowPulse() {
         if (glowPulse != null) return;
         glowPulse = ValueAnimator.ofFloat(0f, 1f);
-        glowPulse.setDuration(3200);
+        glowPulse.setDuration(3200L);
         glowPulse.setRepeatCount(ValueAnimator.INFINITE);
         glowPulse.setRepeatMode(ValueAnimator.REVERSE);
         glowPulse.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
         glowPulse.addUpdateListener(
                 animation -> {
-                    if (artworkGlow == null) return;
-                    float phase = (float) animation.getAnimatedValue();
-                    artworkGlow.setAlpha(0.62f + 0.38f * phase);
-                    float scale = 0.95f + 0.07f * phase;
-                    artworkGlow.setScaleX(scale);
-                    artworkGlow.setScaleY(scale);
+                    glowPulsePhase = (float) animation.getAnimatedValue();
+                    applyArtworkGlowVisual();
                 });
         glowPulse.start();
     }
 
-    /** 显示默认封面占位，清除上一首歌曲的图像。 */
+    private void playArtworkRevealAnimation() {
+        if (artworkView == null) {
+            return;
+        }
+        float targetScale = isPlaybackActive ? 1.03f : 0.96f;
+        artworkView.animate().cancel();
+        artworkView.setAlpha(0f);
+        artworkView.setScaleX(0.94f);
+        artworkView.setScaleY(0.94f);
+        artworkView
+                .animate()
+                .alpha(1f)
+                .scaleX(targetScale)
+                .scaleY(targetScale)
+                .setDuration(260L)
+                .setInterpolator(easeOut)
+                .start();
+    }
+
+    /** 同步播放/暂停视觉状态：播放键图标、封面轻度缩放、流体流速、声波及曲库音浪。 */
+    private void updatePlaybackVisualState(boolean playing) {
+        isPlaybackActive = playing;
+        playButton.setImageResource(playing ? R.drawable.ic_pause : R.drawable.ic_play);
+        playButton.setContentDescription(getString(playing ? R.string.pause : R.string.play));
+        if (ambientFluidView != null) {
+            ambientFluidView.setPlaying(playing);
+        }
+        if (spectrumWaveView != null) {
+            spectrumWaveView.setPlaying(playing);
+        }
+        if (trackAdapter != null) {
+            trackAdapter.setPlaying(playing);
+        }
+        if (artworkView != null) {
+            float targetScale = playing ? 1.03f : 0.96f;
+            artworkView
+                    .animate()
+                    .scaleX(targetScale)
+                    .scaleY(targetScale)
+                    .setDuration(300L)
+                    .setInterpolator(easeOut)
+                    .start();
+        }
+        if (playing) {
+            startSpectrumLoop();
+        } else {
+            stopSpectrumLoop();
+            smoothedAudioEnergy = 0.0;
+            if (ambientFluidView != null) {
+                ambientFluidView.setAudioEnergy(0f);
+            }
+            if (playButtonStyle != null) {
+                playButtonStyle.setAudioEnergy(0f);
+            }
+            if (trackAdapter != null) {
+                trackAdapter.setAudioEnergy(0f);
+            }
+            applyArtworkGlowVisual();
+        }
+    }
+
+    /** 显示默认封面占位，并按 700ms 渐变回到默认幽蓝流光。 */
     private void showArtworkPlaceholder() {
         Glide.with(this).clear(artworkView);
-
         artworkView.setPadding(0, 0, 0, 0);
-        ImageViewCompat.setImageTintList(
-                artworkView, null);
+        ImageViewCompat.setImageTintList(artworkView, null);
         artworkView.setImageResource(R.drawable.vinyl_placeholder);
-        applyAmbientPalette(defaultPalette());
+        if (ambientFluidView != null) {
+            ambientFluidView.setPalette(DynamicThemeColors.defaultPalette(), true);
+        }
     }
 
     /** 从当前搜索输入启动在线查询，结果由专用协调器更新。 */
@@ -1401,8 +1560,13 @@ public final class MainActivity extends AppCompatActivity {
                 player.stop();
                 player.clearMediaItems();
             }
+            AudioSpectrumBus.clear();
             currentTrack = null;
+            if (trackAdapter != null) {
+                trackAdapter.setPlayingTrackKey(null);
+            }
             updateCurrentTrackBadge(null);
+            updatePlaybackVisualState(false);
         }
         CompletableFuture.supplyAsync(
                         () -> {
@@ -1498,6 +1662,18 @@ public final class MainActivity extends AppCompatActivity {
                 };
         modeButton.setImageResource(icon);
         modeButton.setContentDescription(getString(description));
+        updatePlayModeTint();
+    }
+
+    private void updatePlayModeTint() {
+        if (modeButton == null) {
+            return;
+        }
+        int secondary = ContextCompat.getColor(this, R.color.text_secondary);
+        ImageViewCompat.setImageTintList(
+                modeButton,
+                ColorStateList.valueOf(
+                        playMode == PlayMode.ORDER ? secondary : currentAccentEnd));
     }
 
     private final Runnable progressUpdater =
@@ -1513,9 +1689,54 @@ public final class MainActivity extends AppCompatActivity {
                     currentTimeText.setText(formatTime(position));
                     durationText.setText(formatTime(duration));
                     updateLyricPosition(position);
-                    progressHandler.postDelayed(this, 400);
+                    progressHandler.postDelayed(this, 180);
                 }
             };
+
+    private final Runnable spectrumUpdater =
+            new Runnable() {
+                @Override
+                public void run() {
+                    if (!uiVisible || !isPlaybackActive) {
+                        spectrumLoopPosted = false;
+                        return;
+                    }
+                    AudioSpectrumBus.Snapshot snap = AudioSpectrumBus.latestSnapshot(150_000_000L);
+                    float[] mags = snap == null ? null : snap.magnitudes();
+                    smoothedAudioEnergy =
+                            AudioSpectrumAnalyzer.smoothEnergy(
+                                    smoothedAudioEnergy, mags, AudioSpectrumAnalyzer.THRESHOLD_DB);
+                    float energy = (float) smoothedAudioEnergy;
+                    if (ambientFluidView != null) {
+                        ambientFluidView.setAudioEnergy(energy);
+                    }
+                    if (playButtonStyle != null) {
+                        playButtonStyle.setAudioEnergy(energy);
+                    }
+                    if (trackAdapter != null) {
+                        trackAdapter.setAudioEnergy(energy);
+                    }
+                    applyArtworkGlowVisual();
+                    if (spectrumWaveView != null
+                            && lyricsPage.getVisibility() == View.VISIBLE
+                            && mags != null) {
+                        spectrumWaveView.updateSpectrum(mags, AudioSpectrumAnalyzer.THRESHOLD_DB);
+                    }
+                    progressHandler.postDelayed(this, 33);
+                }
+            };
+
+    private void startSpectrumLoop() {
+        if (!spectrumLoopPosted && uiVisible && isPlaybackActive) {
+            spectrumLoopPosted = true;
+            progressHandler.post(spectrumUpdater);
+        }
+    }
+
+    private void stopSpectrumLoop() {
+        spectrumLoopPosted = false;
+        progressHandler.removeCallbacks(spectrumUpdater);
+    }
 
     /** 把实际播放位置交给歌词时间轴，更新活动行。 */
     private void updateLyricPosition(long positionMillis) {
@@ -1530,11 +1751,14 @@ public final class MainActivity extends AppCompatActivity {
         if (currentLyrics != null) lyricsPresenter.show(currentLyrics);
     }
 
-    /** 切换 Android 主页面的可见区块。 */
+    /** 切换 Android 主页面的可见区块，并调节全页流光亮度。 */
     private void showPage(View target) {
         playlistPage.setVisibility(target == playlistPage ? View.VISIBLE : View.GONE);
         lyricsPage.setVisibility(target == lyricsPage ? View.VISIBLE : View.GONE);
         onlinePage.setVisibility(target == onlinePage ? View.VISIBLE : View.GONE);
+        if (ambientFluidView != null) {
+            ambientFluidView.setPageOpacity(target == lyricsPage ? 1.0f : 0.40f);
+        }
     }
 
     /** 在主页面显示操作或错误提示。 */
@@ -1578,16 +1802,34 @@ public final class MainActivity extends AppCompatActivity {
     protected void onStart() {
         super.onStart();
         uiVisible = true;
+        if (!spectrumConsumerAcquired) {
+            AudioSpectrumBus.acquireConsumer();
+            spectrumConsumerAcquired = true;
+        }
+        if (ambientFluidView != null) {
+            ambientFluidView.setActive(true);
+        }
         PlaylistRuntime.get(this).workspace.downloads.listenPublished(playlistDownloadListener);
         syncCurrentTrack();
+        if (player != null) {
+            updatePlaybackVisualState(player.isPlaying());
+        }
         progressHandler.removeCallbacks(progressUpdater);
         progressHandler.post(progressUpdater);
     }
 
-    /** 页面离开可见状态时停止界面更新，后台播放继续由服务管理。 */
+    /** 页面离开可见状态时停止界面更新与动画循环，后台播放继续由服务管理。 */
     @Override
     protected void onStop() {
         uiVisible = false;
+        stopSpectrumLoop();
+        if (ambientFluidView != null) {
+            ambientFluidView.setActive(false);
+        }
+        if (spectrumConsumerAcquired) {
+            AudioSpectrumBus.releaseConsumer();
+            spectrumConsumerAcquired = false;
+        }
         PlaylistRuntime.get(this).workspace.downloads.unlistenPublished(playlistDownloadListener);
         progressHandler.removeCallbacks(progressUpdater);
         super.onStop();
@@ -1683,8 +1925,12 @@ public final class MainActivity extends AppCompatActivity {
         if (lyricsController != null) lyricsController.close();
         if (lyricsService != null) lyricsService.close();
         if (database != null) libraryExecutor.execute(database::close);
+        if (spectrumConsumerAcquired) {
+            AudioSpectrumBus.releaseConsumer();
+            spectrumConsumerAcquired = false;
+        }
+        if (spectrumWaveView != null) spectrumWaveView.stop();
         if (glowPulse != null) glowPulse.cancel();
-        for (ValueAnimator animator : blobAnimators) animator.cancel();
         libraryExecutor.shutdown();
         super.onDestroy();
     }

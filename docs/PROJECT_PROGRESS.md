@@ -1,5 +1,11 @@
 # 项目进度
 
+## 2026-12-13：5.1.4 手机端光效、动效、全界面动态变色与歌词效果对齐电脑版
+
+- 全页流体光效与实时频谱：共享模块新增 `DynamicThemeColors` 与 `AudioSpectrumAnalyzer`（256 点 FFT）；Android 端新增全页五色流体氛围层（`AmbientFluidView`）、ExoPlayer `TeeAudioProcessor` 免权限频谱总线（`AudioSpectrumBus`）、24 根对称声波条（`AndroidSpectrumWaveView`）、曲库三柱跳动音浪（`MiniEqualizerView`）与封面呼吸缩放/渐显。
+- 全界面动态变色与歌词对齐：播放键、进度条、竖向音量条、导航栏、主按钮、搜索边框、无损角标及曲库高亮均随封面 700ms 平滑变色；`AndroidLyricsPresenter` 对齐桌面端四级景深发光、44dp 上下边缘渐隐、340ms 平滑居中缓动、防抢滚保护及点击歌词跳转播放。
+- 升版 5.1.4（versionCode 50104），发布说明见 [docs/release-5.1.4.md](release-5.1.4.md)；从干净提交重建双端产物，推送 `codex/playlist-import` 并等待 CI 通过后以 `scripts/publish-release.ps1` 发布，最终状态以 GitHub Release 与 CI 页面为准。
+
 ## 2026-12-13：5.1.3 专辑封面搜索修复与多语种歌词选择
 
 - 专辑封面修复与自愈：网易云改用 `cloudsearch/pc` + Gson 层级解析并兜底 `song/detail`；QQ 音乐迁至 `musicu.fcg` 拼 800×800 封面；酷狗清洗 `{size}` 模板为 `400` 并升级 HTTPS；新增 `ItunesArtworkProvider` 覆盖外语及小语种曲目；修复历史缓存空封面/`{size}` 坏链接并在远程封面下载失败时保留已有内嵌封面。

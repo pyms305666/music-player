@@ -4,7 +4,12 @@ import androidx.annotation.Nullable;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
 import androidx.media3.common.Player;
+import androidx.media3.common.audio.AudioProcessor;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.audio.AudioSink;
+import androidx.media3.exoplayer.audio.DefaultAudioSink;
+import androidx.media3.exoplayer.audio.TeeAudioProcessor;
 import androidx.media3.session.DefaultMediaNotificationProvider;
 import androidx.media3.session.MediaSession;
 import androidx.media3.session.MediaSessionService;
@@ -23,8 +28,25 @@ public final class PlaybackService extends MediaSessionService {
     @Override
     public void onCreate() {
         super.onCreate();
+        DefaultRenderersFactory renderersFactory =
+                new DefaultRenderersFactory(this) {
+                    @Override
+                    protected AudioSink buildAudioSink(
+                            android.content.Context context,
+                            boolean enableFloatOutput,
+                            boolean enableAudioTrackPlaybackParams) {
+                        return new DefaultAudioSink.Builder(context)
+                                .setEnableFloatOutput(enableFloatOutput)
+                                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                                .setAudioProcessors(
+                                        new AudioProcessor[] {
+                                            new TeeAudioProcessor(AudioSpectrumBus.audioSink())
+                                        })
+                                .build();
+                    }
+                };
         ExoPlayer player =
-                new ExoPlayer.Builder(this)
+                new ExoPlayer.Builder(this, renderersFactory)
                         .setAudioAttributes(
                                 new AudioAttributes.Builder()
                                         .setUsage(C.USAGE_MEDIA)
