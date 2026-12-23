@@ -1,7 +1,13 @@
-/* JavaFX 独立歌单窗口样式。定义歌单列表、条目、选择与操作控件的外观。 */
+/* JavaFX 独立歌单窗口样式。对齐主界面流光与半透明磨砂玻璃材质，保留清晰层次与对话框无外溢阴影。 */
 
 /* Shared by playlist windows and their owned dialogs. Keep app content effects out of dialogs. */
 .playlist-root {
+    -app-accent: #4FA5FF;
+    -app-accent-glow: #2CE6E6;
+    -glass-bar-top: rgba(22, 32, 47, 0.56);
+    -glass-bar-bottom: rgba(14, 20, 30, 0.48);
+    -glass-panel-top: rgba(20, 29, 43, 0.54);
+    -glass-panel-bottom: rgba(12, 17, 26, 0.64);
     -fx-background-color: #0B0E14;
     -fx-font-size: 13px;
 }
@@ -11,7 +17,7 @@
     -fx-text-fill: #F4F7FB;
 }
 .playlist-root .muted-label {
-    -fx-text-fill: #8F9CAE;
+    -fx-text-fill: #9AA8BA;
     -fx-font-size: 12px;
 }
 .playlist-root .playlist-heading {
@@ -19,60 +25,74 @@
     -fx-font-weight: bold;
 }
 .playlist-root .playlist-operation {
-    -fx-text-fill: #4FA5FF;
+    -fx-text-fill: -app-accent;
 }
 .playlist-root .playlist-error {
     -fx-text-fill: #ffb4a9;
 }
+.playlist-root .text-field,
+.playlist-root .button,
+.playlist-root .combo-box {
+    -fx-background-color: rgba(255, 255, 255, 0.07);
+    -fx-border-color: rgba(255, 255, 255, 0.14);
+    -fx-border-width: 1;
+    -fx-border-radius: 10px;
+    -fx-background-radius: 10px;
+    -fx-text-fill: #F4F7FB;
+}
 .playlist-root .text-field {
-    -fx-background-color: #1B2432;
-    -fx-border-color: rgba(255, 255, 255, 0.08);
-    -fx-border-radius: 8px;
-    -fx-background-radius: 8px;
     -fx-padding: 9px 11px;
     -fx-prompt-text-fill: #8F9CAE;
-    -fx-highlight-fill: #22436C;
+    -fx-highlight-fill: rgba(79, 165, 255, 0.35);
     -fx-highlight-text-fill: white;
 }
+.playlist-root .button:hover,
+.playlist-root .combo-box:hover {
+    -fx-background-color: rgba(255, 255, 255, 0.14);
+    -fx-border-color: rgba(255, 255, 255, 0.22);
+}
 .playlist-root .text-field:focused {
-    -fx-border-color: #4FA5FF;
+    -fx-border-color: -app-accent;
 }
 .playlist-root .combo-box > .list-cell {
     -fx-padding: 0;
 }
 .playlist-root .combo-box-popup .list-view {
-    -fx-background-color: #131924;
-    -fx-control-inner-background: #131924;
-    -fx-border-color: rgba(255, 255, 255, 0.08);
+    -fx-background-color: rgba(16, 22, 33, 0.94);
+    -fx-control-inner-background: rgba(16, 22, 33, 0.94);
+    -fx-border-color: rgba(255, 255, 255, 0.16);
 }
 .playlist-root .combo-box-popup .list-cell {
-    -fx-background-color: #131924;
+    -fx-background-color: transparent;
     -fx-text-fill: #F4F7FB;
     -fx-padding: 10px;
 }
 .playlist-root .combo-box-popup .list-cell:hover,
 .playlist-root .combo-box-popup .list-cell:filled:selected {
-    -fx-background-color: rgba(79, 165, 255, 0.22);
+    -fx-background-color: rgba(79, 165, 255, 0.24);
 }
 .playlist-root .playlist-entries {
-    -fx-background-color: #131924;
-    -fx-border-color: rgba(255, 255, 255, 0.08);
-    -fx-border-radius: 10px;
-    -fx-background-radius: 10px;
+    -fx-background-color:
+        linear-gradient(to bottom, -glass-panel-top, -glass-panel-bottom),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.06) 0%, transparent 18%);
+    -fx-border-color: rgba(255, 255, 255, 0.15) rgba(255, 255, 255, 0.08) rgba(255, 255, 255, 0.05) rgba(255, 255, 255, 0.08);
+    -fx-border-width: 1;
+    -fx-border-radius: 14px;
+    -fx-background-radius: 14px;
     -fx-padding: 6px;
 }
 .playlist-root .playlist-entries .list-cell:filled:selected {
     -fx-background-color: rgba(79, 165, 255, 0.22);
 }
 .playlist-root .check-box .box {
-    -fx-background-color: #1B2432;
-    -fx-border-color: #8F9CAE;
+    -fx-background-color: rgba(255, 255, 255, 0.08);
+    -fx-border-color: rgba(255, 255, 255, 0.30);
     -fx-border-radius: 4px;
     -fx-background-radius: 4px;
 }
 .playlist-root .check-box:selected .box {
-    -fx-background-color: #4FA5FF;
-    -fx-border-color: #4FA5FF;
+    -fx-background-color: -app-accent;
+    -fx-border-color: -app-accent;
 }
 .playlist-root .check-box:selected .mark {
     -fx-background-color: white;
@@ -86,8 +106,14 @@
     -fx-text-fill: #dce6f1;
 }
 .playlist-root .playlist-footer {
-    -fx-padding: 12px 0 0 0;
-    -fx-border-color: rgba(255, 255, 255, 0.08) transparent transparent transparent;
+    -fx-background-color:
+        linear-gradient(to bottom, -glass-bar-top, -glass-bar-bottom),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.08) 0%, transparent 45%);
+    -fx-background-radius: 14px;
+    -fx-border-color: rgba(255, 255, 255, 0.16) rgba(255, 255, 255, 0.08) rgba(255, 255, 255, 0.06) rgba(255, 255, 255, 0.08);
+    -fx-border-width: 1;
+    -fx-border-radius: 14px;
+    -fx-padding: 12px 14px;
 }
 .playlist-root .danger-button {
     -fx-text-fill: #ffb4a9;
@@ -95,11 +121,12 @@
 .playlist-root .button:disabled,
 .playlist-root .combo-box:disabled {
     -fx-opacity: 1;
-    -fx-background-color: #131924;
+    -fx-background-color: rgba(255, 255, 255, 0.03);
     -fx-border-color: rgba(255, 255, 255, 0.06);
     -fx-text-fill: #627184;
 }
 .playlist-dialog {
+    -fx-background-color: linear-gradient(to bottom right, -glass-panel-top, #0B0E14);
     -fx-padding: 16px;
 }
 .playlist-dialog > .header-panel,
@@ -116,8 +143,8 @@
     -fx-font-size: 15px;
 }
 .playlist-dialog .button:default {
-    -fx-background-color: linear-gradient(to right, #4FA5FF, #2F7CDA);
-    -fx-border-color: #4FA5FF;
+    -fx-background-color: linear-gradient(to right, -app-accent, #2F7CDA);
+    -fx-border-color: -app-accent;
     -fx-text-fill: white;
 }
 .lyrics-picker-provider {

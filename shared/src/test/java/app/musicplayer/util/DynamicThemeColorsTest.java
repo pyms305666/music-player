@@ -74,4 +74,15 @@ class DynamicThemeColorsTest {
         assertEquals(0x804FA5FF, DynamicThemeColors.withAlpha(0xFF4FA5FF, 0.502f) & 0x80FFFFFF);
         assertTrue((DynamicThemeColors.withAlpha(0xFF4FA5FF, 0f) >>> 24) == 0);
     }
+
+    @Test
+    void glassTintPreservesVividHueAndFallsBackForGrayscale() {
+        int vivid = DynamicThemeColors.glassTint(0xFFE05A47, 0.20f, 0.50f);
+        int gray = DynamicThemeColors.glassTint(0xFF808080, 0.20f, 0.50f);
+        int fallback = DynamicThemeColors.glassTint(DynamicThemeColors.DEFAULT_AMBIENT_RGB, 0.20f, 0.50f);
+
+        assertEquals(128, (vivid >>> 24) & 0xFF);
+        assertEquals(fallback, gray);
+        assertNotEquals(vivid, fallback);
+    }
 }

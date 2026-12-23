@@ -14,6 +14,16 @@
     -app-badge-flac-text: #2CE6E6;
     -app-badge-std-bg: rgba(143, 156, 174, 0.15);
     -app-badge-std-text: #8F9CAE;
+    -controls-tint-top: rgba(24, 34, 49, 0.56);
+    -controls-tint-bottom: rgba(15, 21, 31, 0.70);
+    -controls-dock-top: rgba(24, 35, 52, 0.50);
+    -controls-dock-bottom: rgba(13, 19, 30, 0.66);
+    -controls-dock-highlight: rgba(79, 165, 255, 0.16);
+    -glass-bar-top: rgba(22, 32, 47, 0.56);
+    -glass-bar-bottom: rgba(14, 20, 30, 0.48);
+    -glass-panel-top: rgba(20, 29, 43, 0.54);
+    -glass-panel-bottom: rgba(12, 17, 26, 0.64);
+    -glass-highlight: rgba(79, 165, 255, 0.14);
 
     -fx-background-color: -app-background;
     -fx-font-family: "Segoe UI Variable", "Microsoft YaHei UI", sans-serif;
@@ -28,8 +38,10 @@
 }
 
 .desktop-root .top-bar {
-    -fx-background-color: linear-gradient(to bottom, #161E2B, #121823);
-    -fx-border-color: transparent transparent -app-border transparent;
+    -fx-background-color:
+        linear-gradient(to bottom, -glass-bar-top, -glass-bar-bottom),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.09) 0%, transparent 42%);
+    -fx-border-color: transparent transparent rgba(255, 255, 255, 0.12) transparent;
     -fx-border-width: 0 0 1 0;
 }
 
@@ -72,12 +84,12 @@
 .desktop-root .combo-box,
 .desktop-root .menu-button,
 .desktop-root .search-field {
-    -fx-background-color: -app-raised;
+    -fx-background-color: rgba(255, 255, 255, 0.07);
     -fx-text-fill: -app-text;
-    -fx-border-color: -app-border;
+    -fx-border-color: rgba(255, 255, 255, 0.13);
     -fx-border-width: 1;
-    -fx-border-radius: 8;
-    -fx-background-radius: 8;
+    -fx-border-radius: 10;
+    -fx-background-radius: 10;
     -fx-padding: 7 12;
     -fx-font-size: 13px;
     -fx-cursor: hand;
@@ -91,8 +103,8 @@
 .desktop-root .button:hover,
 .desktop-root .combo-box:hover,
 .desktop-root .menu-button:hover {
-    -fx-background-color: #242F40;
-    -fx-border-color: rgba(255, 255, 255, 0.16);
+    -fx-background-color: rgba(255, 255, 255, 0.14);
+    -fx-border-color: rgba(255, 255, 255, 0.22);
 }
 
 .desktop-root .button:focused,
@@ -123,18 +135,20 @@
     -fx-text-fill: white;
 }
 
-.desktop-root .main-split-pane,
-.desktop-root .main-split-pane > .split-pane-divider {
-    -fx-background-color: -app-background;
+.desktop-root .main-split-pane {
+    -fx-background-color: transparent;
 }
 
 .desktop-root .main-split-pane > .split-pane-divider {
-    -fx-padding: 0 2;
+    -fx-background-color: rgba(255, 255, 255, 0.08);
+    -fx-padding: 0 1;
 }
 
 .desktop-root .sidebar {
-    -fx-background-color: -app-surface;
-    -fx-border-color: transparent -app-border transparent transparent;
+    -fx-background-color:
+        linear-gradient(to bottom, -glass-panel-top, -glass-panel-bottom),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.06) 0%, transparent 18%);
+    -fx-border-color: transparent rgba(255, 255, 255, 0.11) transparent transparent;
     -fx-border-width: 0 1 0 0;
 }
 
@@ -150,7 +164,7 @@
 }
 
 .desktop-root .search-field {
-    -fx-background-color: -app-raised;
+    -fx-background-color: rgba(255, 255, 255, 0.07);
     -fx-prompt-text-fill: -app-secondary;
     -fx-padding: 9 11;
 }
@@ -197,12 +211,12 @@
 }
 
 .desktop-root .combo-box-popup > .list-view {
-    -fx-background-color: #17202E;
-    -fx-control-inner-background: #17202E;
+    -fx-background-color: rgba(16, 22, 33, 0.94);
+    -fx-control-inner-background: rgba(16, 22, 33, 0.94);
     -fx-background-insets: 0;
     -fx-border-insets: 0;
     -fx-background-radius: 10px;
-    -fx-border-color: rgba(255, 255, 255, 0.14);
+    -fx-border-color: rgba(255, 255, 255, 0.16);
     -fx-border-width: 1;
     -fx-border-radius: 10px;
     -fx-padding: 4;
@@ -265,7 +279,7 @@
 }
 
 .desktop-root .content {
-    -fx-background-color: -app-surface;
+    -fx-background-color: transparent;
     -fx-background-radius: 0;
     -fx-border-color: transparent;
     -fx-border-radius: 0;
@@ -422,8 +436,10 @@
 }
 
 .desktop-root .online-panel-content {
-    -fx-background-color: -app-surface;
-    -fx-border-color: -app-border transparent transparent -app-border;
+    -fx-background-color:
+        linear-gradient(to bottom, -glass-panel-top, -glass-panel-bottom),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.06) 0%, transparent 18%);
+    -fx-border-color: transparent transparent transparent rgba(255, 255, 255, 0.11);
     -fx-border-width: 0 0 0 1;
     -fx-border-radius: 0;
     -fx-background-radius: 0;
@@ -481,9 +497,32 @@
 }
 
 .desktop-root .controls {
-    -fx-background-color: linear-gradient(to bottom, #141B27, #0F141E);
-    -fx-border-color: rgba(255, 255, 255, 0.09) transparent transparent transparent;
-    -fx-border-width: 1 0 0 0;
+    -fx-background-color:
+        linear-gradient(to bottom, -controls-tint-top, -controls-tint-bottom),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0.02) 30%, transparent 60%),
+        radial-gradient(center 50% 0%, radius 72%, -glass-highlight 0%, transparent 100%);
+    -fx-background-insets: 0;
+    -fx-background-radius: 20px;
+    -fx-border-color: rgba(255, 255, 255, 0.20) rgba(255, 255, 255, 0.10) rgba(255, 255, 255, 0.07) rgba(255, 255, 255, 0.10);
+    -fx-border-width: 1;
+    -fx-border-radius: 20px;
+    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.36), 24, 0.16, 0, 8);
+}
+
+.desktop-root .controls .desktop-play-mode {
+    -fx-background-color: rgba(255, 255, 255, 0.07);
+    -fx-border-color: rgba(255, 255, 255, 0.14);
+    -fx-background-radius: 12px;
+    -fx-border-radius: 12px;
+}
+
+.desktop-root .controls .desktop-play-mode:hover {
+    -fx-background-color: rgba(255, 255, 255, 0.13);
+}
+
+.desktop-root .controls .player-track-thumb {
+    -fx-background-color: rgba(255, 255, 255, 0.07);
+    -fx-border-color: rgba(255, 255, 255, 0.16);
 }
 
 .desktop-root .progress-row {
@@ -835,8 +874,40 @@
 }
 
 .desktop-root.immersive-mode .controls {
-    -fx-background-color: rgba(11, 14, 20, 0.88);
-    -fx-border-color: rgba(255, 255, 255, 0.08) transparent transparent transparent;
+    -fx-background-color:
+        linear-gradient(to bottom, -controls-dock-top, -controls-dock-bottom),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.03) 28%, transparent 58%),
+        radial-gradient(center 50% 0%, radius 70%, -controls-dock-highlight 0%, transparent 100%);
+    -fx-background-insets: 0;
+    -fx-background-radius: 22px;
+    -fx-border-color: rgba(255, 255, 255, 0.22) rgba(255, 255, 255, 0.10) rgba(255, 255, 255, 0.07) rgba(255, 255, 255, 0.10);
+    -fx-border-width: 1;
+    -fx-border-radius: 22px;
+    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.42), 28, 0.18, 0, 10);
+}
+
+.desktop-root.immersive-mode .controls .desktop-play-mode {
+    -fx-background-color: rgba(255, 255, 255, 0.07);
+    -fx-border-color: rgba(255, 255, 255, 0.14);
+    -fx-background-radius: 12px;
+    -fx-border-radius: 12px;
+}
+
+.desktop-root.immersive-mode .controls .desktop-play-mode:hover {
+    -fx-background-color: rgba(255, 255, 255, 0.13);
+}
+
+.desktop-root.immersive-mode .controls .player-track-thumb {
+    -fx-background-color: rgba(255, 255, 255, 0.07);
+    -fx-border-color: rgba(255, 255, 255, 0.16);
+}
+
+.desktop-root.immersive-mode .controls .control-button {
+    -fx-background-color: rgba(255, 255, 255, 0.08);
+}
+
+.desktop-root.immersive-mode .controls .control-button:hover {
+    -fx-background-color: rgba(255, 255, 255, 0.17);
 }
 
 .desktop-root.immersive-mode .track-title {

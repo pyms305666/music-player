@@ -193,6 +193,8 @@ public final class MusicPlayerApp extends Application {
     private SplitPane mainSplitPane;
     private StackPane centerSlot;
     private StackPane immersiveOverlay;
+    private StackPane normalControlsHost;
+    private StackPane immersiveDockHost;
     private StackPane contentPane;
     private Rectangle contentClip;
     private VBox nowPlayingContainer;
@@ -270,11 +272,33 @@ public final class MusicPlayerApp extends Application {
         } else {
             toastOverlay = new ToastOverlay();
             desktopTopBar = createTopBar(stage);
+            root.setStyle("-fx-background-color: transparent;");
             root.setTop(desktopTopBar);
             root.setCenter(createResizableContent());
-            root.setBottom(createControls());
-            desktopWindowRoot = new StackPane(root, toastOverlay);
+            normalControlsHost = new StackPane(createControls());
+            normalControlsHost.setPickOnBounds(false);
+            normalControlsHost.setAlignment(Pos.BOTTOM_CENTER);
+            normalControlsHost.setPadding(new Insets(6, 16, 12, 16));
+            root.setBottom(normalControlsHost);
+            immersiveDockHost = new StackPane();
+            immersiveDockHost.setPickOnBounds(false);
+            immersiveDockHost.setAlignment(Pos.BOTTOM_CENTER);
+            immersiveDockHost.setPadding(new Insets(0, 24, 16, 24));
+            StackPane.setAlignment(immersiveDockHost, Pos.BOTTOM_CENTER);
+            immersiveOverlay = new StackPane();
+            immersiveOverlay.setVisible(false);
+            immersiveOverlay.setManaged(false);
+            immersiveOverlay.setMinWidth(0);
+            immersiveOverlay.setMinHeight(0);
+            glowBlobHost = createDesktopAmbientLayer();
+            desktopWindowRoot = new StackPane(glowBlobHost, root, immersiveOverlay, toastOverlay);
             desktopWindowRoot.getStyleClass().addAll("app-root", "desktop-root");
+            Rectangle glowClip = new Rectangle();
+            glowClip.widthProperty().bind(desktopWindowRoot.widthProperty());
+            glowClip.heightProperty().bind(desktopWindowRoot.heightProperty());
+            glowBlobHost.setClip(glowClip);
+            applyAmbientGlow(DominantColorExtractor.extractPalette(null));
+            startGlowAnimation();
         }
 
         double initialWidth =
@@ -335,8 +359,8 @@ public final class MusicPlayerApp extends Application {
         restoreSavedTracks();
     }
 
-    /** 创建桌面分栏与全窗口沉浸切换容器；保持 SplitPane 三栏对象不变以兼容分隔记忆。 */
-    private StackPane createResizableContent() {
+    /** 创建桌面分栏容器；保持 SplitPane 三栏对象不变以兼容分隔记忆。 */
+    private SplitPane createResizableContent() {
         createPlaylistPane();
         StackPane nowPlaying = createNowPlaying();
         createOnlineDrawer();
@@ -359,16 +383,7 @@ public final class MusicPlayerApp extends Application {
         SplitPane.setResizableWithParent(onlineDrawer, true);
         onlineDrawer.attach(mainSplitPane);
 
-        immersiveOverlay = new StackPane();
-        immersiveOverlay.setVisible(false);
-        immersiveOverlay.setManaged(false);
-        immersiveOverlay.setMinWidth(0);
-        immersiveOverlay.setMinHeight(0);
-
-        StackPane centerHost = new StackPane(mainSplitPane, immersiveOverlay);
-        centerHost.setMinWidth(0);
-        centerHost.setMinHeight(0);
-        return centerHost;
+        return mainSplitPane;
     }
 
     /** 创建桌面分栏或手机比例的主内容布局。 */
@@ -602,7 +617,7 @@ public final class MusicPlayerApp extends Application {
 
     /** 显示已保存项，供本文件的主流程使用。 */
     private void showSavedPlaylists(Stage stage) {
-        if (savedPlaylistWindow == null)
+        if (savedPlaylistWindow == null) {
             savedPlaylistWindow =
                     new app.musicplayer.ui.PlaylistWindow(
                             stage,
@@ -610,6 +625,15 @@ public final class MusicPlayerApp extends Application {
                             playlistFiles,
                             () -> downloadSettings.suggested().toString(),
                             this::playSavedPlaylist);
+            Color primary =
+                    currentAmbientPalette != null && currentAmbientPalette.length > 0
+                            ? currentAmbientPalette[0]
+                            : DominantColorExtractor.DEFAULT_AMBIENT_COLOR;
+            savedPlaylistWindow.setAmbientColors(
+                    primary,
+                    DominantColorExtractor.deriveAccent(primary),
+                    DominantColorExtractor.deriveAccentGlow(primary));
+        }
         savedPlaylistWindow.show();
     }
 
@@ -972,42 +996,15 @@ public final class MusicPlayerApp extends Application {
         if (layoutMode.isMobile()) {
             stack = new StackPane(artworkImageView, artworkDimmer, nowPlaying);
         } else {
-            // 桌面端流体光效：多个大尺寸软边色团叠加漂移，相互交融形成流体感。
-            // 不使用真实高斯模糊，靠渐变软边保证滚动与动画性能；色团溢出由圆角裁切收边。
-            StackPane blobHost = new StackPane();
-            blobHost.setMouseTransparent(true);
-            glowBlobHost = blobHost;
-            blobHost.setOpacity(0.62);
-            // 注意：不要给 blobHost 挂 GaussianBlur——实测 Media 播放器初始化后其缓存纹理
-            // 失效会导致整个色团层停止渲染（播放后背景全黑）。色团本身是软边径向渐变，
-            // 叠加后视觉上已等效预模糊，无需真实模糊滤镜。
-            // 色团尺寸也不能绑定到 blobHost 的宽高：StackPane 的期望尺寸来自子节点，
-            // 反向绑定会形成循环布局，重新布局时尺寸爆炸成无穷大、色团整体消失。
-            // 这里用 setScaleX/Y 放大填充并依赖外层圆角裁切，无任何尺寸绑定。
-            glowBlobs = new java.util.ArrayList<>();
-            for (int i = 0; i < BLOB_CX.length; i++) {
-                Region blob = new Region();
-                blob.setMouseTransparent(true);
-                blob.setScaleX(1.4);
-                blob.setScaleY(1.4);
-                blobHost.getChildren().add(blob);
-                glowBlobs.add(blob);
-            }
-            stack = new StackPane(blobHost, nowPlaying);
-            contentClip = new Rectangle();
-            contentClip.widthProperty().bind(stack.widthProperty());
-            contentClip.heightProperty().bind(stack.heightProperty());
-            contentClip.setArcWidth(20);
-            contentClip.setArcHeight(20);
-            stack.setClip(contentClip);
+            // 桌面端流体光效已上提至 desktopWindowRoot 全窗铺底，中间舞台保持透明以无缝融合四周磨砂面板。
+            stack = new StackPane(nowPlaying);
         }
         stack.getStyleClass().add("content");
         stack.setMinWidth(0);
         stack.setMinHeight(0);
         contentPane = stack;
-        applyAmbientGlow(DominantColorExtractor.extractPalette(null));
-        if (glowBlobs != null) startGlowAnimation();
         if (layoutMode.isMobile()) {
+            applyAmbientGlow(DominantColorExtractor.extractPalette(null));
             artworkImageView.setPreserveRatio(false);
             artworkImageView.fitWidthProperty().bind(stack.widthProperty());
             artworkImageView.fitHeightProperty().bind(stack.heightProperty());
@@ -1015,6 +1012,28 @@ public final class MusicPlayerApp extends Application {
         showLyrics(Lyrics.empty("导入歌曲后开始播放"));
         applyPureLyricsMode();
         return stack;
+    }
+
+    /** 创建桌面端全窗共享的五色软边流体氛围层（不使用 GaussianBlur 也不绑定色团宽高）。 */
+    private StackPane createDesktopAmbientLayer() {
+        StackPane blobHost = new StackPane();
+        blobHost.setMouseTransparent(true);
+        blobHost.setOpacity(0.62);
+        // 注意：不要给 blobHost 挂 GaussianBlur——实测 Media 播放器初始化后其缓存纹理
+        // 失效会导致整个色团层停止渲染（播放后背景全黑）。色团本身是软边径向渐变，
+        // 叠加后视觉上已等效预模糊，无需真实模糊滤镜。
+        // 色团尺寸也不能绑定到 blobHost 的宽高：StackPane 的期望尺寸来自子节点，
+        // 反向绑定会形成循环布局，重新布局时尺寸爆炸成无穷大、色团整体消失。
+        glowBlobs = new java.util.ArrayList<>();
+        for (int i = 0; i < BLOB_CX.length; i++) {
+            Region blob = new Region();
+            blob.setMouseTransparent(true);
+            blob.setScaleX(1.4);
+            blob.setScaleY(1.4);
+            blobHost.getChildren().add(blob);
+            glowBlobs.add(blob);
+        }
+        return blobHost;
     }
 
     /** 创建歌词刷新、锁定、字号及纯歌词模式控件。 */
@@ -1187,11 +1206,18 @@ public final class MusicPlayerApp extends Application {
             immersiveStage.getChildren().setAll(immersiveLeftPane, lyricsShell);
             HBox.setHgrow(lyricsShell, Priority.ALWAYS);
             nowPlayingContainer.getChildren().setAll(immersiveStage);
-            nowPlayingContainer.setPadding(new Insets(36, 56, 28, 56));
+            nowPlayingContainer.setPadding(new Insets(32, 56, 128, 56));
 
             if (centerSlot != null && immersiveOverlay != null && contentPane != null) {
                 centerSlot.getChildren().remove(contentPane);
-                if (!immersiveOverlay.getChildren().contains(contentPane)) {
+                if (playbackControls != null && normalControlsHost != null && immersiveDockHost != null) {
+                    normalControlsHost.getChildren().remove(playbackControls);
+                    playbackControls.setMaxWidth(1160);
+                    immersiveDockHost.getChildren().setAll(playbackControls);
+                    normalControlsHost.setVisible(false);
+                    normalControlsHost.setManaged(false);
+                    immersiveOverlay.getChildren().setAll(contentPane, immersiveDockHost);
+                } else {
                     immersiveOverlay.getChildren().setAll(contentPane);
                 }
                 immersiveOverlay.setVisible(true);
@@ -1231,11 +1257,21 @@ public final class MusicPlayerApp extends Application {
             nowPlayingContainer.setPadding(new Insets(24));
 
             if (centerSlot != null && immersiveOverlay != null && contentPane != null) {
+                if (immersiveDockHost != null) {
+                    immersiveOverlay.getChildren().remove(immersiveDockHost);
+                }
                 immersiveOverlay.getChildren().remove(contentPane);
                 immersiveOverlay.setVisible(false);
                 immersiveOverlay.setManaged(false);
                 if (!centerSlot.getChildren().contains(contentPane)) {
                     centerSlot.getChildren().setAll(contentPane);
+                }
+                if (playbackControls != null && normalControlsHost != null && immersiveDockHost != null) {
+                    immersiveDockHost.getChildren().remove(playbackControls);
+                    playbackControls.setMaxWidth(Double.MAX_VALUE);
+                    normalControlsHost.getChildren().setAll(playbackControls);
+                    normalControlsHost.setVisible(true);
+                    normalControlsHost.setManaged(true);
                 }
                 if (mainSplitPane != null) {
                     mainSplitPane.setVisible(true);
@@ -1562,9 +1598,9 @@ public final class MusicPlayerApp extends Application {
             MediaPlayer created = new MediaPlayer(media);
             mediaPlayer = created;
             created.setVolume(volumeSlider.getValue());
-            created.setAudioSpectrumInterval(0.05);
-            created.setAudioSpectrumNumBands(32);
-            created.setAudioSpectrumThreshold(-65);
+            created.setAudioSpectrumInterval(0.033);
+            created.setAudioSpectrumNumBands(48);
+            created.setAudioSpectrumThreshold(-72);
             created.setAudioSpectrumListener(
                     (timestamp, duration, magnitudes, phases) -> {
                         if (mediaPlayer != created
@@ -1573,7 +1609,7 @@ public final class MusicPlayerApp extends Application {
                                 || !isPlaybackActive) return;
                         smoothedAudioEnergy =
                                 DominantColorExtractor.smoothEnergy(
-                                        smoothedAudioEnergy, magnitudes, -65f);
+                                        smoothedAudioEnergy, magnitudes, -72f);
                         if (artworkGlowEffect != null) {
                             artworkGlowEffect.setRadius(34.0 + smoothedAudioEnergy * 24.0);
                             artworkGlowEffect.setColor(
@@ -1590,7 +1626,7 @@ public final class MusicPlayerApp extends Application {
                             playlistPane.setAudioEnergy(smoothedAudioEnergy);
                         }
                         if (spectrumWaveView != null && spectrumVisible) {
-                            spectrumWaveView.updateSpectrum(magnitudes, -65f);
+                            spectrumWaveView.updateSpectrum(magnitudes, -72f);
                         }
                     });
             created.currentTimeProperty()
@@ -2032,16 +2068,14 @@ public final class MusicPlayerApp extends Application {
             Color accent = DominantColorExtractor.deriveAccent(primary);
             Color glow = DominantColorExtractor.deriveAccentGlow(primary);
             if (desktopWindowRoot != null) {
-                desktopWindowRoot.setStyle(
-                        String.format(
-                                Locale.ROOT,
-                                "-app-accent: %s; -app-accent-glow: %s;",
-                                toHex(accent),
-                                toHex(glow)));
+                desktopWindowRoot.setStyle(buildDesktopThemeStyle(primary, accent, glow));
             }
             if (playbackControls != null) playbackControls.setAccentColor(primary);
             if (playlistPane != null) playlistPane.setAccentColor(primary);
             if (spectrumWaveView != null) spectrumWaveView.setAccentColors(accent, glow);
+            if (savedPlaylistWindow != null) {
+                savedPlaylistWindow.setAmbientColors(primary, accent, glow);
+            }
             refreshLyricCellStyles();
         }
 
@@ -2088,6 +2122,9 @@ public final class MusicPlayerApp extends Application {
     private void renderAmbientPalette(Color[] palette) {
         if (palette == null || palette.length == 0) return;
         Color primary = palette[0];
+        if (playbackControls != null && (layoutMode == null || !layoutMode.isMobile())) {
+            playbackControls.setAmbientTint(primary);
+        }
         if (glowBlobs != null) {
             for (int i = 0; i < glowBlobs.size(); i++) {
                 Color tint = palette[i % palette.length];
@@ -2336,6 +2373,30 @@ public final class MusicPlayerApp extends Application {
         lyricScrollTimeline.play();
     }
 
+    private static String buildDesktopThemeStyle(Color primary, Color accent, Color glow) {
+        Color base = primary == null ? DominantColorExtractor.DEFAULT_AMBIENT_COLOR : primary;
+        double hue = base.getHue();
+        double sat =
+                base.getSaturation() < 0.05
+                        ? 0.28
+                        : Math.max(0.28, Math.min(0.62, base.getSaturation()));
+        Color barTop = Color.hsb(hue, sat * 0.52, 0.20);
+        Color barBottom = Color.hsb(hue, sat * 0.46, 0.13);
+        Color panelTop = Color.hsb(hue, sat * 0.48, 0.18);
+        Color panelBottom = Color.hsb(hue, sat * 0.42, 0.11);
+        Color highlight = Color.hsb(hue, Math.min(0.80, sat + 0.18), 0.90);
+        return String.format(
+                Locale.ROOT,
+                "-app-accent: %s; -app-accent-glow: %s; -glass-bar-top: %s; -glass-bar-bottom: %s; -glass-panel-top: %s; -glass-panel-bottom: %s; -glass-highlight: %s;",
+                toHex(accent),
+                toHex(glow),
+                toRgba(barTop, 0.56),
+                toRgba(barBottom, 0.48),
+                toRgba(panelTop, 0.54),
+                toRgba(panelBottom, 0.64),
+                toRgba(highlight, 0.14));
+    }
+
     private static String toHex(Color color) {
         Color c = color == null ? DominantColorExtractor.DEFAULT_AMBIENT_COLOR : color;
         return String.format(
@@ -2344,6 +2405,18 @@ public final class MusicPlayerApp extends Application {
                 (int) Math.round(c.getRed() * 255),
                 (int) Math.round(c.getGreen() * 255),
                 (int) Math.round(c.getBlue() * 255));
+    }
+
+    private static String toRgba(Color color, double alpha) {
+        Color c = color == null ? DominantColorExtractor.DEFAULT_AMBIENT_COLOR : color;
+        double clampedAlpha = clamp(alpha, 0.0, 1.0);
+        return String.format(
+                Locale.ROOT,
+                "rgba(%d, %d, %d, %.3f)",
+                (int) Math.round(c.getRed() * 255),
+                (int) Math.round(c.getGreen() * 255),
+                (int) Math.round(c.getBlue() * 255),
+                clampedAlpha);
     }
 
     private void bindLyricsScrollFade() {

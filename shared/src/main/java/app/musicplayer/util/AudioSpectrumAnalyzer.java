@@ -5,13 +5,16 @@ import java.util.Arrays;
 /**
  * 轻量级纯 Java 实时音频频谱与能量分析器（桌面与 Android 共用）。
  *
- * <p>基于 256 点 Hann 窗 Radix-2 FFT 提取 32 段分贝频谱，并提供与桌面端完全一致的低中频能量平滑与 24 柱对称包络映射。
+ * <p>基于 256 点 Hann 窗 Radix-2 FFT 提取 32 段分贝频谱，并提供高动态 32 柱对称映射（高频补偿 + 对比拉伸）与帧率无关峰值小帽物理。
  */
 public final class AudioSpectrumAnalyzer {
     public static final int FFT_SIZE = 256;
     public static final int BAND_COUNT = 32;
-    public static final int BAR_COUNT = 24;
-    public static final float THRESHOLD_DB = -65f;
+    public static final int BAR_COUNT = 32;
+    public static final float THRESHOLD_DB = -72f;
+    private static final double PEAK_HOLD_SECONDS = 0.18;
+    private static final double PEAK_GRAVITY = 2.3;
+    private static final double ACTIVE_EPSILON = 0.008;
 
     private static final float[] HANN_WINDOW = new float[FFT_SIZE];
     private static final int[] BAND_START_BINS = new int[BAND_COUNT];
@@ -110,7 +113,7 @@ public final class AudioSpectrumAnalyzer {
         return Math.max(0.0, Math.min(1.0, next));
     }
 
-    /** 将 32 段分贝数组映射到 24 根对称平滑包络柱的目标高度（0.0 - 1.0）。 */
+    /** 将分贝频谱数组重塑并映射到对称、高频补偿、高动态对比的目标高度（0.0 - 1.0）。 */
     public static void mapBandsToBars(float[] magnitudes, float thresholdDb, double[] outTargets) {
         if (outTargets == null || outTargets.length == 0) {
             return;
@@ -121,23 +124,120 @@ public final class AudioSpectrumAnalyzer {
             return;
         }
         double span = Math.abs(thresholdDb);
-        int maxBand = Math.min(magnitudes.length, BAR_COUNT);
+        int usableBands = Math.min(magnitudes.length, 36);
         int half = barCount / 2;
-        for (int i = 0; i < barCount; i++) {
-            double centerDist =
-                    half <= 1 ? 0.0 : Math.abs((i + 0.5) - barCount / 2.0) / (barCount / 2.0);
-            int bandIndex =
-                    Math.min(
-                            maxBand - 1,
-                            Math.max(0, (int) Math.floor(centerDist * (maxBand - 1))));
-            float mag = magnitudes[bandIndex];
-            double raw =
-                    Float.isFinite(mag)
-                            ? Math.max(0.0, Math.min(1.0, (mag - thresholdDb) / span))
-                            : 0.0;
-            double envelope = 0.35 + 0.65 * Math.cos(centerDist * Math.PI * 0.45);
-            outTargets[i] = Math.max(0.0, Math.min(1.0, raw * envelope));
+        if (half <= 0) {
+            double norm = normalizeBand(magnitudes[0], thresholdDb, span);
+            outTargets[0] = shapeBarValue(norm, 0.0);
+            return;
         }
+
+        for (int i = 0; i < half; i++) {
+            double centerDist = half <= 1 ? 0.0 : (double) i / (half - 1);
+            double normStart = Math.pow(i / (double) half, 1.35);
+            double normEnd = Math.pow((i + 1) / (double) half, 1.35);
+            int startBand =
+                    Math.min(usableBands - 1, Math.max(0, (int) Math.floor(normStart * usableBands)));
+            int endBand =
+                    Math.min(
+                            usableBands,
+                            Math.max(startBand + 1, (int) Math.ceil(normEnd * usableBands)));
+
+            double maxNorm = 0.0;
+            double sumNorm = 0.0;
+            int count = 0;
+            for (int b = startBand; b < endBand; b++) {
+                double n = normalizeBand(magnitudes[b], thresholdDb, span);
+                if (n > maxNorm) {
+                    maxNorm = n;
+                }
+                sumNorm += n;
+                count++;
+            }
+            double avgNorm = count > 0 ? sumNorm / count : 0.0;
+            double combined = 0.68 * maxNorm + 0.32 * avgNorm;
+            double value = shapeBarValue(combined, centerDist);
+
+            outTargets[half - 1 - i] = value;
+            outTargets[half + i] = value;
+        }
+        if (barCount % 2 == 1) {
+            double norm = normalizeBand(magnitudes[usableBands - 1], thresholdDb, span);
+            outTargets[barCount - 1] = shapeBarValue(norm, 1.0);
+        }
+    }
+
+    /** 执行一帧与帧率无关的弹性柱高及峰值小帽重力物理更新；仍有可见能量时返回 true。 */
+    public static boolean stepPhysics(
+            double dt,
+            double[] targets,
+            double[] levels,
+            double[] peakLevels,
+            double[] peakHoldTimers,
+            double[] peakVelocities) {
+        double clampedDt = Double.isFinite(dt) ? clamp(dt, 0.004, 0.05) : 0.016;
+        double riseAlpha = 1.0 - Math.exp(-clampedDt * 24.0);
+        double fallAlpha = 1.0 - Math.exp(-clampedDt * 7.8);
+        boolean anyActive = false;
+
+        int count =
+                Math.min(
+                        Math.min(targets.length, levels.length),
+                        Math.min(
+                                peakLevels.length,
+                                Math.min(peakHoldTimers.length, peakVelocities.length)));
+        for (int i = 0; i < count; i++) {
+            double target = clamp(targets[i], 0.0, 1.0);
+            double alpha = target >= levels[i] ? riseAlpha : fallAlpha;
+            levels[i] = clamp(levels[i] + (target - levels[i]) * alpha, 0.0, 1.0);
+            if (levels[i] < ACTIVE_EPSILON && target <= 0.0) {
+                levels[i] = 0.0;
+            }
+
+            if (levels[i] >= peakLevels[i]) {
+                peakLevels[i] = levels[i];
+                peakHoldTimers[i] = PEAK_HOLD_SECONDS;
+                peakVelocities[i] = 0.0;
+            } else if (peakHoldTimers[i] > 0.0) {
+                peakHoldTimers[i] = Math.max(0.0, peakHoldTimers[i] - clampedDt);
+            } else {
+                peakVelocities[i] += PEAK_GRAVITY * clampedDt;
+                peakLevels[i] = Math.max(levels[i], peakLevels[i] - peakVelocities[i] * clampedDt);
+            }
+            if (peakLevels[i] < ACTIVE_EPSILON && levels[i] == 0.0) {
+                peakLevels[i] = 0.0;
+                peakHoldTimers[i] = 0.0;
+                peakVelocities[i] = 0.0;
+            }
+
+            if (levels[i] >= ACTIVE_EPSILON || peakLevels[i] >= ACTIVE_EPSILON) {
+                anyActive = true;
+            }
+        }
+        return anyActive;
+    }
+
+    private static double normalizeBand(float mag, float thresholdDb, double span) {
+        if (!Float.isFinite(mag)) {
+            return 0.0;
+        }
+        return clamp((mag - thresholdDb) / span, 0.0, 1.0);
+    }
+
+    private static double shapeBarValue(double combined, double centerDist) {
+        double tiltGain = 1.0 + 0.65 * Math.pow(centerDist, 0.85);
+        double tilted = combined * tiltGain;
+        double gated = Math.max(0.0, (tilted - 0.05) / 0.95);
+        double contrasted = Math.pow(Math.min(1.0, gated), 1.32);
+        double envelope = 0.62 + 0.38 * Math.cos(centerDist * Math.PI * 0.42);
+        return clamp(contrasted * envelope, 0.0, 1.0);
+    }
+
+    private static double clamp(double value, double min, double max) {
+        if (!Double.isFinite(value)) {
+            return min;
+        }
+        return Math.max(min, Math.min(max, value));
     }
 
     private static void fftInPlace(double[] real, double[] imag) {

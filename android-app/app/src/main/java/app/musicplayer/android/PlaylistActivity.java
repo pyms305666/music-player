@@ -2,6 +2,7 @@ package app.musicplayer.android;
 
 import android.content.*;
 import android.net.Uri;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.view.*;
 import android.widget.*;
@@ -14,7 +15,9 @@ import androidx.media3.session.*;
 import androidx.media3.session.MediaController;
 
 import app.musicplayer.android.data.*;
+import app.musicplayer.android.ui.AndroidThemeControls;
 import app.musicplayer.playlist.*;
+import app.musicplayer.util.DynamicThemeColors;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
@@ -24,6 +27,8 @@ import java.util.function.Consumer;
 
 /** Android 独立歌单页面。展示和管理共享歌单工作区，提供分享链接导入、重复检查、批量下载、目录选择与播放入口。 */
 public final class PlaylistActivity extends AppCompatActivity {
+    public static final String EXTRA_AMBIENT_PRIMARY = "ambient_primary";
+    private int ambientPrimary = DynamicThemeColors.DEFAULT_AMBIENT_RGB;
     private PlaylistRuntime runtime;
     private Spinner playlists;
     private TextView status;
@@ -96,8 +101,18 @@ public final class PlaylistActivity extends AppCompatActivity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         runtime = PlaylistRuntime.get(this);
+        ambientPrimary =
+                getIntent()
+                        .getIntExtra(EXTRA_AMBIENT_PRIMARY, DynamicThemeColors.DEFAULT_AMBIENT_RGB);
         setTitle("我的歌单");
         LinearLayout root = column();
+        root.setBackground(
+                new GradientDrawable(
+                        GradientDrawable.Orientation.TL_BR,
+                        new int[] {
+                            DynamicThemeColors.glassTint(ambientPrimary, 0.16f, 1.0f),
+                            0xFF0B0E14
+                        }));
         root.setPadding(dp(14), dp(8), dp(14), dp(8));
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(
@@ -180,7 +195,14 @@ public final class PlaylistActivity extends AppCompatActivity {
         adapter = new EntryAdapter(List.of(), selected);
         list.setAdapter(adapter);
         list.setChoiceMode(ListView.CHOICE_MODE_NONE);
-        root.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
+        list.setPadding(dp(6), dp(6), dp(6), dp(6));
+        list.setClipToPadding(false);
+        new AndroidThemeControls.DynamicGlassPanelStyle(list, 16f, 0.48f, 0.62f)
+                .updateColors(ambientPrimary, DynamicThemeColors.deriveAccent(ambientPrimary));
+        LinearLayout.LayoutParams listParams = new LinearLayout.LayoutParams(-1, 0, 1);
+        listParams.topMargin = dp(8);
+        listParams.bottomMargin = dp(8);
+        root.addView(list, listParams);
         root.addView(
                 scrollActions(
                         button("下载选中", this::download),
@@ -1058,6 +1080,12 @@ public final class PlaylistActivity extends AppCompatActivity {
         EditText view = new androidx.appcompat.widget.AppCompatEditText(this);
         view.setTextColor(getColor(R.color.text_primary));
         view.setHintTextColor(getColor(R.color.text_secondary));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0x18FFFFFF);
+        bg.setStroke(dp(1), 0x24FFFFFF);
+        bg.setCornerRadius(dp(10));
+        view.setBackground(bg);
+        view.setPadding(dp(12), dp(10), dp(12), dp(10));
         return view;
     }
 
@@ -1122,9 +1150,10 @@ public final class PlaylistActivity extends AppCompatActivity {
         button.setText(text);
         button.setTextSize(12);
         button.setTextColor(getColor(R.color.text_primary));
-        button.setBackgroundTintList(
-                android.content.res.ColorStateList.valueOf(getColor(R.color.surface_alt)));
-        button.setCornerRadius(dp(8));
+        button.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0x18FFFFFF));
+        button.setStrokeColor(android.content.res.ColorStateList.valueOf(0x24FFFFFF));
+        button.setStrokeWidth(dp(1));
+        button.setCornerRadius(dp(10));
         button.setOnClickListener(v -> action.run());
         return button;
     }

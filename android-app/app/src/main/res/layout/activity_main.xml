@@ -21,7 +21,7 @@
         <LinearLayout
             android:id="@+id/appHeader"
             android:layout_width="match_parent"
-            android:layout_height="64dp"
+            android:layout_height="48dp"
             android:gravity="center_vertical"
             android:orientation="vertical"
             android:paddingHorizontal="16dp">
@@ -32,7 +32,7 @@
                 android:fontFamily="sans-serif-medium"
                 android:text="@string/app_name"
                 android:textColor="@color/text_primary"
-                android:textSize="20sp" />
+                android:textSize="18sp" />
 
             <TextView
                 android:id="@+id/statusText"
@@ -42,7 +42,7 @@
                 android:maxLines="1"
                 android:text="@string/status_ready"
                 android:textColor="@color/text_secondary"
-                android:textSize="12sp" />
+                android:textSize="11sp" />
         </LinearLayout>
 
         <FrameLayout
@@ -165,32 +165,39 @@
             <FrameLayout
                 android:id="@+id/lyricsPage"
                 android:layout_width="match_parent"
-                android:layout_height="match_parent">
+                android:layout_height="match_parent"
+                android:clipChildren="false"
+                android:clipToPadding="false">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
+                    android:clipChildren="false"
+                    android:clipToPadding="false"
                     android:gravity="center_horizontal"
                     android:orientation="vertical"
-                    android:paddingHorizontal="16dp">
+                    android:paddingHorizontal="12dp">
 
                     <FrameLayout
                         android:id="@+id/artworkContainer"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_gravity="center_horizontal">
+                        android:layout_width="156dp"
+                        android:layout_height="156dp"
+                        android:layout_gravity="center_horizontal"
+                        android:layout_marginTop="4dp"
+                        android:clipChildren="false"
+                        android:clipToPadding="false">
 
                         <View
                             android:id="@+id/artworkGlow"
-                            android:layout_width="268dp"
-                            android:layout_height="268dp"
+                            android:layout_width="212dp"
+                            android:layout_height="212dp"
                             android:layout_gravity="center"
                             android:background="@drawable/artwork_glow_background" />
 
                         <ImageView
                             android:id="@+id/artworkView"
-                            android:layout_width="196dp"
-                            android:layout_height="196dp"
+                            android:layout_width="156dp"
+                            android:layout_height="156dp"
                             android:layout_gravity="center"
                             android:background="@drawable/artwork_background"
                             android:clipToOutline="true"
@@ -205,14 +212,14 @@
                         android:id="@+id/titleText"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
+                        android:layout_marginTop="8dp"
                         android:ellipsize="end"
                         android:fontFamily="sans-serif-medium"
                         android:gravity="center"
-                        android:maxLines="2"
+                        android:maxLines="1"
                         android:text="@string/no_track"
                         android:textColor="@color/text_primary"
-                        android:textSize="18sp" />
+                        android:textSize="17sp" />
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -249,24 +256,24 @@
                     <app.musicplayer.android.ui.AndroidSpectrumWaveView
                         android:id="@+id/spectrumWaveView"
                         android:layout_width="match_parent"
-                        android:layout_height="22dp"
-                        android:layout_marginTop="6dp" />
+                        android:layout_height="36dp"
+                        android:layout_marginTop="2dp" />
 
                     <FrameLayout
                         android:id="@+id/lyricsIslandCard"
                         android:layout_width="match_parent"
                         android:layout_height="0dp"
-                        android:layout_marginTop="8dp"
+                        android:layout_marginTop="6dp"
                         android:layout_marginBottom="8dp"
                         android:layout_weight="1"
                         android:background="@drawable/lyrics_island_background"
-                        android:padding="8dp">
+                        android:padding="6dp">
 
                         <ScrollView
                             android:id="@+id/lyricsScroll"
                             android:layout_width="match_parent"
                             android:layout_height="match_parent"
-                            android:fadingEdgeLength="44dp"
+                            android:fadingEdgeLength="24dp"
                             android:fillViewport="true"
                             android:overScrollMode="never"
                             android:requiresFadingEdge="vertical">
@@ -276,9 +283,9 @@
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:gravity="center"
-                                android:lineSpacingExtra="12dp"
+                                android:lineSpacingExtra="10dp"
                                 android:paddingHorizontal="8dp"
-                                android:paddingVertical="44dp"
+                                android:paddingVertical="24dp"
                                 android:text="@string/import_to_play"
                                 android:textColor="@color/text_primary"
                                 android:textSize="16sp" />
@@ -291,12 +298,13 @@
                     android:layout_height="wrap_content"
                     android:layout_gravity="top|end"
                     android:layout_marginTop="4dp"
+                    android:layout_marginEnd="12dp"
                     android:orientation="horizontal">
 
                     <ImageButton
                         android:id="@+id/selectLyricsButton"
-                        android:layout_width="40dp"
-                        android:layout_height="40dp"
+                        android:layout_width="38dp"
+                        android:layout_height="38dp"
                         android:layout_marginEnd="6dp"
                         android:background="@drawable/icon_button_background"
                         android:contentDescription="@string/select_lyrics"
@@ -305,8 +313,8 @@
 
                     <ImageButton
                         android:id="@+id/refreshLyricsButton"
-                        android:layout_width="40dp"
-                        android:layout_height="40dp"
+                        android:layout_width="38dp"
+                        android:layout_height="38dp"
                         android:background="@drawable/icon_button_background"
                         android:contentDescription="@string/refresh_lyrics"
                         android:src="@drawable/ic_refresh"
@@ -392,18 +400,20 @@
             android:id="@+id/playerPanel"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginHorizontal="12dp"
+            android:layout_marginBottom="6dp"
             android:background="@drawable/player_panel_background"
             android:clipChildren="false"
             android:clipToPadding="false"
             android:orientation="vertical"
             android:paddingHorizontal="16dp"
-            android:paddingTop="6dp"
-            android:paddingBottom="8dp">
+            android:paddingTop="4dp"
+            android:paddingBottom="6dp">
 
             <SeekBar
                 android:id="@+id/progressBar"
                 android:layout_width="match_parent"
-                android:layout_height="28dp"
+                android:layout_height="24dp"
                 android:max="1000"
                 android:paddingStart="0dp"
                 android:paddingEnd="0dp"
@@ -437,7 +447,7 @@
 
             <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="56dp"
+                android:layout_height="52dp"
                 android:clipChildren="false"
                 android:clipToPadding="false"
                 android:gravity="center"
@@ -465,26 +475,26 @@
                     app:tint="@color/text_primary" />
 
                 <FrameLayout
-                    android:layout_width="76dp"
-                    android:layout_height="56dp"
+                    android:layout_width="72dp"
+                    android:layout_height="52dp"
                     android:layout_marginHorizontal="2dp"
                     android:clipChildren="false"
                     android:clipToPadding="false">
 
                     <View
                         android:id="@+id/playButtonGlow"
-                        android:layout_width="76dp"
-                        android:layout_height="76dp"
+                        android:layout_width="72dp"
+                        android:layout_height="72dp"
                         android:layout_gravity="center" />
 
                     <ImageButton
                         android:id="@+id/playButton"
-                        android:layout_width="56dp"
-                        android:layout_height="56dp"
+                        android:layout_width="52dp"
+                        android:layout_height="52dp"
                         android:layout_gravity="center"
                         android:background="@drawable/play_button_background"
                         android:contentDescription="@string/play"
-                        android:padding="14dp"
+                        android:padding="13dp"
                         android:src="@drawable/ic_play"
                         app:tint="@color/text_on_accent" />
                 </FrameLayout>
@@ -515,8 +525,11 @@
         <com.google.android.material.bottomnavigation.BottomNavigationView
             android:id="@+id/bottomNavigation"
             android:layout_width="match_parent"
-            android:layout_height="64dp"
+            android:layout_height="58dp"
+            android:layout_marginHorizontal="12dp"
+            android:layout_marginBottom="6dp"
             android:background="@drawable/bottom_nav_background"
+            android:clipToOutline="true"
             app:itemIconTint="@color/navigation_item_color"
             app:itemRippleColor="@color/navigation_ripple"
             app:itemTextColor="@color/navigation_item_color"

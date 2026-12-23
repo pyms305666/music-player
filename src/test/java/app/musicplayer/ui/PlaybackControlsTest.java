@@ -1,6 +1,10 @@
 package app.musicplayer.ui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import javafx.scene.paint.Color;
 
 import org.junit.jupiter.api.Test;
 
@@ -54,5 +58,23 @@ class PlaybackControlsTest {
     void fallsBackToTheMinimumForInvalidGeometry() {
         assertEquals(0.0, PlaybackControls.valueAtPosition(50, 0, 0, 0, 1));
         assertEquals(0.0, PlaybackControls.valueAtPosition(Double.NaN, 0, 100, 0, 1));
+    }
+
+    /** 验证环境微染样式包含全部自定义变量且不覆盖背景属性。 */
+    @Test
+    void buildAmbientTintStyleEmitsAllVariablesWithoutOverridingBackground() {
+        String vivid = PlaybackControls.buildAmbientTintStyle(Color.web("#E05A47"));
+        String fallback = PlaybackControls.buildAmbientTintStyle(null);
+        String gray = PlaybackControls.buildAmbientTintStyle(Color.gray(0.5));
+
+        for (String style : new String[] {vivid, fallback, gray}) {
+            assertTrue(style.contains("-controls-tint-top: rgba("), style);
+            assertTrue(style.contains("-controls-tint-bottom: rgba("), style);
+            assertTrue(style.contains("-controls-dock-top: rgba("), style);
+            assertTrue(style.contains("-controls-dock-bottom: rgba("), style);
+            assertTrue(style.contains("-controls-dock-highlight: rgba("), style);
+            assertFalse(style.contains("-fx-background-color"), style);
+        }
+        assertEquals(fallback, PlaybackControls.buildAmbientTintStyle(null));
     }
 }

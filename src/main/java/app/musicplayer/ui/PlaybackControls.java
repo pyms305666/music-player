@@ -406,6 +406,37 @@ public final class PlaybackControls extends VBox {
         updatePlayButtonGlow(0.0);
     }
 
+    /** 同步封面环境主色到底部控制栏与沉浸磨砂玻璃控制坞的 CSS 自定义变量。 */
+    public void setAmbientTint(Color primary) {
+        if (mobileMode) {
+            return;
+        }
+        setStyle(buildAmbientTintStyle(primary));
+    }
+
+    /** 生成底部控制栏与悬浮磨砂控制坞的环境微染 CSS 变量定义（不覆盖背景属性）。 */
+    static String buildAmbientTintStyle(Color primary) {
+        Color base = primary == null ? DominantColorExtractor.DEFAULT_AMBIENT_COLOR : primary;
+        double hue = base.getHue();
+        double sat =
+                base.getSaturation() < 0.05
+                        ? 0.28
+                        : Math.max(0.28, Math.min(0.62, base.getSaturation()));
+        Color tintTop = Color.hsb(hue, sat * 0.62, 0.19);
+        Color tintBottom = Color.hsb(hue, sat * 0.56, 0.12);
+        Color dockTop = Color.hsb(hue, sat * 0.58, 0.21);
+        Color dockBottom = Color.hsb(hue, sat * 0.50, 0.12);
+        Color dockHighlight = Color.hsb(hue, Math.min(0.82, sat + 0.18), 0.92);
+        return String.format(
+                Locale.ROOT,
+                "-controls-tint-top: %s; -controls-tint-bottom: %s; -controls-dock-top: %s; -controls-dock-bottom: %s; -controls-dock-highlight: %s;",
+                toRgba(tintTop, 0.56),
+                toRgba(tintBottom, 0.70),
+                toRgba(dockTop, 0.50),
+                toRgba(dockBottom, 0.66),
+                toRgba(dockHighlight, 0.16));
+    }
+
     /** 根据实时音频低频能量微调播放按钮外发光呼吸强度。 */
     public void setAudioEnergy(double energy) {
         if (mobileMode || playButtonGlow == null) {
@@ -690,6 +721,18 @@ public final class PlaybackControls extends VBox {
                 (int) Math.round(c.getRed() * 255),
                 (int) Math.round(c.getGreen() * 255),
                 (int) Math.round(c.getBlue() * 255));
+    }
+
+    private static String toRgba(Color color, double alpha) {
+        Color c = color == null ? DEFAULT_ACCENT_START : color;
+        double clampedAlpha = Math.max(0.0, Math.min(1.0, alpha));
+        return String.format(
+                Locale.ROOT,
+                "rgba(%d, %d, %d, %.3f)",
+                (int) Math.round(c.getRed() * 255),
+                (int) Math.round(c.getGreen() * 255),
+                (int) Math.round(c.getBlue() * 255),
+                clampedAlpha);
     }
 
     /** 创建统一外观及提示的播放控制按钮。 */

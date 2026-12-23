@@ -178,6 +178,22 @@ public final class DynamicThemeColors {
         return (alphaByte << 24) | (rgb & 0x00FFFFFF);
     }
 
+    /** 基于封面主色生成柔和暗色磨砂玻璃底色，保持色相统一且近灰封面回退默认幽蓝。 */
+    public static int glassTint(int primaryRgb, float brightness, float alpha) {
+        float[] hsb = new float[3];
+        rgbToHsb((primaryRgb >>> 16) & 0xFF, (primaryRgb >>> 8) & 0xFF, primaryRgb & 0xFF, hsb);
+        if (hsb[1] < 0.05f) {
+            rgbToHsb(
+                    (DEFAULT_AMBIENT_RGB >>> 16) & 0xFF,
+                    (DEFAULT_AMBIENT_RGB >>> 8) & 0xFF,
+                    DEFAULT_AMBIENT_RGB & 0xFF,
+                    hsb);
+        }
+        float tintedSat = clamp(hsb[1], 0.26f, 0.62f) * 0.58f;
+        int base = hsbToRgb(hsb[0], tintedSat, clamp(brightness, 0.05f, 0.95f));
+        return withAlpha(base, alpha);
+    }
+
     /** 根据背景感知亮度返回高对比度前景色（明亮底色用深色墨水 {@code #0B0E14}，深色底用纯白）。 */
     public static int contrastInk(int backgroundRgb) {
         int r = (backgroundRgb >>> 16) & 0xFF;

@@ -1,5 +1,12 @@
 # 项目进度
 
+## 2026-12-23：5.2.1 双端磨砂玻璃统一、60fps 高动态音柱升级与手机端歌词区扩展
+
+- 桌面端视觉统一与「我的歌单」玻璃化：五色流体氛围层上提至 `desktopWindowRoot` 全窗铺底，常规三栏顶栏/侧栏/在线抽屉/底部 `20px` 悬浮坞、沉浸模式 `22px` 悬浮控制坞及 `PlaylistWindow`（「我的歌单」及预览/对话框）全部统一为随封面主色动态微染的半透明磨砂玻璃材质（不使用 `GaussianBlur`）。
+- 双端 32 柱高动态音柱对齐：共享 `AudioSpectrumAnalyzer` 升级至 `32` 柱 / `-72dB` 门限（对数分窗 + 高频斜率补偿 + 对比拉伸 + `stepPhysics` 峰值小帽物理）；桌面 `SpectrumWaveView` 与 Android `AndroidSpectrumWaveView` 同步实现 AGC、瞬态爆发增强、60fps 弹性律动（静止自动停帧）、亮度呼吸、上下对称慢落 Peak Cap 与高潮柔光。
+- Android 统一与歌词区扩展：播放控制坞、底部导航栏、歌词卡片、右上角按钮及 `PlaylistActivity` 统一接入动态磨砂玻璃（`DynamicGlassPanelStyle`）；优化垂直/水平边距使歌词区可视行数从 ~2 行增至 6–7 行，修复三键导航 `BottomNavigationView` 底部留白重复叠加与封面光晕首帧硬边问题，经 `PocketTab-Test` 模拟器实机截图确认。
+- 升版 5.2.1（versionCode 50201），发布说明见 [docs/release-5.2.1.md](release-5.2.1.md)；从干净提交重建双端产物，推送 `codex/playlist-import` 并等待 CI 通过后以 `scripts/publish-release.ps1` 发布，最终状态以 GitHub Release 与 CI 页面为准。
+
 ## 2026-12-13：5.1.4 手机端光效、动效、全界面动态变色与歌词效果对齐电脑版
 
 - 全页流体光效与实时频谱：共享模块新增 `DynamicThemeColors` 与 `AudioSpectrumAnalyzer`（256 点 FFT）；Android 端新增全页五色流体氛围层（`AmbientFluidView`）、ExoPlayer `TeeAudioProcessor` 免权限频谱总线（`AudioSpectrumBus`）、24 根对称声波条（`AndroidSpectrumWaveView`）、曲库三柱跳动音浪（`MiniEqualizerView`）与封面呼吸缩放/渐显。

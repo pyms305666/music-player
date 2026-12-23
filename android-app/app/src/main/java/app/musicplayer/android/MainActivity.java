@@ -159,6 +159,9 @@ public final class MainActivity extends AppCompatActivity {
     private View playButtonGlow;
     private AndroidThemeControls.DynamicSeekBarStyle seekBarStyle;
     private AndroidThemeControls.DynamicPlayButtonStyle playButtonStyle;
+    private AndroidThemeControls.DynamicGlassPanelStyle playerPanelGlass;
+    private AndroidThemeControls.DynamicGlassPanelStyle bottomNavGlass;
+    private AndroidThemeControls.DynamicGlassPanelStyle lyricsCardGlass;
     private @Nullable GradientDrawable artworkGlowDrawable;
     private MaterialButton importButton;
     private MaterialButton namedPlaylistsButton;
@@ -176,6 +179,7 @@ public final class MainActivity extends AppCompatActivity {
     private boolean spectrumConsumerAcquired;
     private boolean spectrumLoopPosted;
     private boolean currentTrackLossless;
+    private int currentAmbientPrimary = DynamicThemeColors.DEFAULT_AMBIENT_RGB;
     private int currentAccentStart = DynamicThemeColors.DEFAULT_AMBIENT_RGB;
     private int currentAccentEnd = DynamicThemeColors.DEFAULT_ACCENT_GLOW_RGB;
     private final DecelerateInterpolator easeOut = new DecelerateInterpolator();
@@ -312,6 +316,22 @@ public final class MainActivity extends AppCompatActivity {
 
         seekBarStyle = new AndroidThemeControls.DynamicSeekBarStyle(progressBar);
         playButtonStyle = new AndroidThemeControls.DynamicPlayButtonStyle(playButton, playButtonGlow);
+        View playerPanel = findViewById(R.id.playerPanel);
+        View lyricsIslandCard = findViewById(R.id.lyricsIslandCard);
+        if (playerPanel != null) {
+            playerPanelGlass =
+                    new AndroidThemeControls.DynamicGlassPanelStyle(playerPanel, 22f, 0.50f, 0.66f);
+        }
+        if (bottomNavigation != null) {
+            bottomNavGlass =
+                    new AndroidThemeControls.DynamicGlassPanelStyle(
+                            bottomNavigation, 20f, 0.54f, 0.70f);
+        }
+        if (lyricsIslandCard != null) {
+            lyricsCardGlass =
+                    new AndroidThemeControls.DynamicGlassPanelStyle(
+                            lyricsIslandCard, 18f, 0.32f, 0.44f);
+        }
         if (ambientFluidView != null) {
             ambientFluidView.setOnThemeColorListener(this::applyDynamicThemeColors);
         }
@@ -324,20 +344,31 @@ public final class MainActivity extends AppCompatActivity {
         AndroidThemeControls.installSpringTouch(refreshButton, 0.90f);
     }
 
-    /** 按系统栏及窗口边距调整页面，避免控件被遮挡。 */
+    /** 按系统栏及窗口边距调整页面，避免控件被遮挡，并防止 BottomNavigationView 重复叠加底部留白。 */
     private void configureWindowInsets() {
         View root = findViewById(R.id.rootView);
         View appContent = findViewById(R.id.appContent);
+        if (bottomNavigation != null) {
+            ViewCompat.setOnApplyWindowInsetsListener(
+                    bottomNavigation,
+                    (v, insets) -> {
+                        v.setPadding(0, 0, 0, 0);
+                        return insets;
+                    });
+        }
         ViewCompat.setOnApplyWindowInsetsListener(
                 root,
                 (view, windowInsets) -> {
                     Insets bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
                     appContent.setPadding(0, bars.top, 0, bars.bottom);
+                    if (bottomNavigation != null) {
+                        bottomNavigation.setPadding(0, 0, 0, 0);
+                    }
                     FrameLayout.LayoutParams drawerParams =
                             (FrameLayout.LayoutParams) volumeDrawer.getLayoutParams();
                     drawerParams.bottomMargin = dp(112) + bars.bottom;
                     volumeDrawer.setLayoutParams(drawerParams);
-                    return windowInsets;
+                    return WindowInsetsCompat.CONSUMED;
                 });
         ViewCompat.requestApplyInsets(root);
     }
@@ -347,15 +378,22 @@ public final class MainActivity extends AppCompatActivity {
         float density = getResources().getDisplayMetrics().density;
         float widthDp = getResources().getDisplayMetrics().widthPixels / density;
         float heightDp = getResources().getDisplayMetrics().heightPixels / density;
-        int artworkDp = Math.round(Math.max(148f, Math.min(224f, widthDp * 0.54f)));
-        if (heightDp < 700f) artworkDp = Math.min(artworkDp, 144);
+        int artworkDp = Math.round(Math.max(132f, Math.min(168f, widthDp * 0.40f)));
+        if (heightDp < 740f) artworkDp = Math.min(artworkDp, 136);
+        if (heightDp < 680f) artworkDp = Math.min(artworkDp, 124);
+        View artworkContainer = findViewById(R.id.artworkContainer);
+        if (artworkContainer != null && artworkContainer.getLayoutParams() != null) {
+            artworkContainer.getLayoutParams().width = dp(artworkDp);
+            artworkContainer.getLayoutParams().height = dp(artworkDp);
+            artworkContainer.requestLayout();
+        }
         artworkView.getLayoutParams().width = dp(artworkDp);
         artworkView.getLayoutParams().height = dp(artworkDp);
         artworkView.requestLayout();
         if (artworkGlow != null && artworkGlow.getLayoutParams() != null) {
-            // 光晕比封面大出 72dp，保证四周各留 36dp 可见光环，而不是被封面几乎完全遮住。
-            artworkGlow.getLayoutParams().width = dp(artworkDp + 72);
-            artworkGlow.getLayoutParams().height = dp(artworkDp + 72);
+            // 外围柔光比封面大 56dp（四周各留 28dp），通过 clipChildren=false 自然外溢，不挤占歌词纵向空间。
+            artworkGlow.getLayoutParams().width = dp(artworkDp + 56);
+            artworkGlow.getLayoutParams().height = dp(artworkDp + 56);
             artworkGlow.requestLayout();
         }
     }
@@ -426,9 +464,12 @@ public final class MainActivity extends AppCompatActivity {
     private void configureActions() {
         findViewById(R.id.namedPlaylistsButton)
                 .setOnClickListener(
-                        view ->
-                                namedPlaylistLauncher.launch(
-                                        new Intent(this, PlaylistActivity.class)));
+                        view -> {
+                            Intent intent = new Intent(this, PlaylistActivity.class);
+                            intent.putExtra(
+                                    PlaylistActivity.EXTRA_AMBIENT_PRIMARY, currentAmbientPrimary);
+                            namedPlaylistLauncher.launch(intent);
+                        });
         bottomNavigation.setOnItemSelectedListener(
                 item -> {
                     if (item.getItemId() == R.id.nav_playlist) showPage(playlistPage);
@@ -1179,10 +1220,20 @@ public final class MainActivity extends AppCompatActivity {
 
     /** 将五色流光当前插值色调同步到按钮、进度条、音量条、歌词、导航与列表行。 */
     private void applyDynamicThemeColors(int primaryRgb, int accentStart, int accentEnd) {
+        this.currentAmbientPrimary = primaryRgb;
         this.currentAccentStart = accentStart;
         this.currentAccentEnd = accentEnd;
 
         applyArtworkGlow(primaryRgb);
+        if (playerPanelGlass != null) {
+            playerPanelGlass.updateColors(primaryRgb, accentStart);
+        }
+        if (bottomNavGlass != null) {
+            bottomNavGlass.updateColors(primaryRgb, accentStart);
+        }
+        if (lyricsCardGlass != null) {
+            lyricsCardGlass.updateColors(primaryRgb, accentStart);
+        }
         if (seekBarStyle != null) {
             seekBarStyle.updateColors(accentStart, accentEnd);
         }
@@ -1266,8 +1317,17 @@ public final class MainActivity extends AppCompatActivity {
             artworkGlow.setBackground(artworkGlowDrawable);
         }
         artworkGlowDrawable.setColors(
-                new int[] {(0x99 << 24) | (glowColor & 0x00FFFFFF), 0x00000000});
-        int radiusPx = artworkGlow.getWidth() > 0 ? artworkGlow.getWidth() / 2 : dp(158);
+                new int[] {
+                    (0x88 << 24) | (glowColor & 0x00FFFFFF),
+                    (0x33 << 24) | (glowColor & 0x00FFFFFF),
+                    0x00000000
+                });
+        int layoutW =
+                artworkGlow.getLayoutParams() != null ? artworkGlow.getLayoutParams().width : 0;
+        int radiusPx =
+                artworkGlow.getWidth() > 0
+                        ? artworkGlow.getWidth() / 2
+                        : (layoutW > 0 ? layoutW / 2 : dp(104));
         artworkGlowDrawable.setGradientRadius(radiusPx);
         artworkGlow.invalidate();
     }
@@ -1757,7 +1817,7 @@ public final class MainActivity extends AppCompatActivity {
         lyricsPage.setVisibility(target == lyricsPage ? View.VISIBLE : View.GONE);
         onlinePage.setVisibility(target == onlinePage ? View.VISIBLE : View.GONE);
         if (ambientFluidView != null) {
-            ambientFluidView.setPageOpacity(target == lyricsPage ? 1.0f : 0.40f);
+            ambientFluidView.setPageOpacity(target == lyricsPage ? 1.0f : 0.62f);
         }
     }
 
