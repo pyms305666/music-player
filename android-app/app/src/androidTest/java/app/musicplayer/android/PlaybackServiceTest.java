@@ -41,6 +41,7 @@ import java.util.concurrent.atomic.AtomicReference;
 // Cover a cold paused notification before this suite starts any playback.
 @FixMethodOrder(org.junit.runners.MethodSorters.NAME_ASCENDING)
 public class PlaybackServiceTest {
+    private static boolean hadPlaybackPreferences;
     private MainActivity activity;
     private MediaController controller;
     private final List<File> fixtures = new ArrayList<>();
@@ -49,6 +50,25 @@ public class PlaybackServiceTest {
     private long position;
     private boolean shuffle, playing;
     private float volume;
+
+    /** 升级检查会逐文件比较设置。首次打开播放服务前，记下旧版本是否已有播放工具设置。 */
+    @BeforeClass
+    public static void rememberPlaybackPreferences() {
+        Context app = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        hadPlaybackPreferences = new File(app.getDataDir(), "shared_prefs/playback-tools.xml").exists();
+    }
+
+    /** 测试恢复各自的键后，只移除本轮创建的空文件。已有的设置文件必须原样保留。 */
+    @AfterClass
+    public static void removeEmptyTestPreferences() {
+        if (hadPlaybackPreferences) return;
+        Context app = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        var prefs = PlaybackTools.preferences(app);
+        assertTrue("Playback tests left settings behind", prefs.getAll().isEmpty());
+        // 在测试线程等待服务先前的 apply 完成，避免异步写入重新生成空文件。
+        assertTrue(prefs.edit().commit());
+        assertTrue(app.deleteSharedPreferences("playback-tools"));
+    }
 
     /** 将操作投递到 Android 主线程并等待完成，把回调错误重新抛给测试线程。 */
     private void main(Runnable work) {
@@ -234,7 +254,13 @@ public class PlaybackServiceTest {
     @Test
     public void sleepTimerPausesInBackgroundAndAtTrackEnd() throws Exception {
         var prefs = PlaybackTools.preferences(context());
-        long previous = prefs.getLong(PlaybackTools.TIMER, 0);
+        // “未设置”和显式写入 0 产生不同的持久化状态，结束时恢复原有的键和值。
+        var restore = prefs.edit();
+        if (prefs.contains(PlaybackTools.TIMER)) {
+            restore.putLong(PlaybackTools.TIMER, prefs.getLong(PlaybackTools.TIMER, 0));
+        } else {
+            restore.remove(PlaybackTools.TIMER);
+        }
         try {
             start(List.of(audio("sleep-first", 4), audio("sleep-next", 5)), Player.REPEAT_MODE_ALL);
             closeActivity();
@@ -258,7 +284,7 @@ public class PlaybackServiceTest {
                 assertEquals(2, controller.getMediaItemCount());
             });
         } finally {
-            main(() -> prefs.edit().putLong(PlaybackTools.TIMER, previous).apply());
+            assertTrue(restore.commit());
         }
     }
 
@@ -266,8 +292,11 @@ public class PlaybackServiceTest {
     @Test
     public void crossfadeTransfersQueueBeforeNaturalEndAndKeepsUserVolume() throws Exception {
         var prefs = PlaybackTools.preferences(context());
-        int fade = prefs.getInt("fade", 0);
-        int seconds = prefs.getInt("seconds", 3);
+        var restore = prefs.edit();
+        for (String key : List.of("fade", "seconds")) {
+            if (prefs.contains(key)) restore.putInt(key, prefs.getInt(key, 0));
+            else restore.remove(key);
+        }
         try {
             main(() -> prefs.edit().putInt("fade", PlaybackTools.CROSSFADE)
                     .putInt("seconds", 2).apply());
@@ -291,7 +320,7 @@ public class PlaybackServiceTest {
             });
             awaitPlaying(false);
         } finally {
-            main(() -> prefs.edit().putInt("fade", fade).putInt("seconds", seconds).apply());
+            assertTrue(restore.commit());
         }
     }
 
