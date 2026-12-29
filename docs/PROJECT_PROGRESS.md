@@ -1,5 +1,9 @@
 # 项目进度
 
+## 2026-12-29　5.3.0 正式发布
+
+[GitHub Release 5.3.0](https://github.com/pyms305666/music-player/releases/tag/5.3.0) 已设为最新正式版。[源码构建检查](https://github.com/pyms305666/music-player/actions/runs/52493289119) 7 项通过，标签对应 `3ee0a73`。已从公开链接重新下载 Windows EXE、Android 签名 APK、构建记录和 SHA-256 清单，四份附件均与本地一致。详见[发布说明](release-5.3.0.md)和[项目进度](../项目进度.md)。
+
 ## 2026-12-29　5.3.0 双端磨砂玻璃与 Windows 标题栏
 
 - [界面实测与预览包](glass-5.3.0.md) 记录了 Windows 11 标题栏、四处菜单、播放工具和手机端站内弹窗的更新。桌面下拉菜单只模糊播放器自身的一小块背景。Android 根据设备能力启用跨窗口模糊，沿用原生文件选择器。
