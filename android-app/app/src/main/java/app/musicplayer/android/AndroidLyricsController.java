@@ -41,8 +41,9 @@ final class AndroidLyricsController implements AutoCloseable {
     private final Executor ui;
     private final LongSupplier duration;
     private final Callbacks callbacks;
-    private long generation;
-    private boolean closed;
+    // 界面线程分配请求编号，曲库线程在写缓存前读取，避免旧请求回写手动选择后的版本。
+    private volatile long generation;
+    private volatile boolean closed;
 
     /** 兼容旧构造参数（不带封面自愈回调）。 */
     AndroidLyricsController(
@@ -89,8 +90,7 @@ final class AndroidLyricsController implements AutoCloseable {
                                                 display(lookup);
                                                 if (!ArtworkUrlNormalizer.isValid(
                                                         lookup.artworkUrl())) {
-                                                    healMissingArtwork(
-                                                            entry, lookup.lyrics(), request);
+                                                    healMissingArtwork(entry, request);
                                                 }
                                             } else {
                                                 lookupOnline(entry, request, false);
@@ -116,26 +116,21 @@ final class AndroidLyricsController implements AutoCloseable {
         LyricsLookupResult applied = new LyricsLookupResult(lyrics, artworkUrl);
         display(applied);
         callbacks.status().accept("已切换歌词：" + candidate.source());
-        CompletableFuture.runAsync(() -> database.saveLyrics(entry, lyrics, artworkUrl), library)
-                .whenComplete(
-                        (ignored, error) -> {
-                            if (active(request) && artworkUrl == null) {
-                                // 若候选本身无封面且数据库原本也无有效封面，可顺带尝试补全一次封面。
-                                library.execute(
-                                        () -> {
-                                            AndroidMusicDatabase.CachedLyrics cached =
-                                                    database.loadLyrics(entry);
-                                            if (cached == null
-                                                    || !ArtworkUrlNormalizer.isValid(
-                                                            cached.artworkUrl())) {
-                                                ui.execute(
-                                                        () ->
-                                                                healMissingArtwork(
-                                                                        entry, lyrics, request));
-                                            }
-                                        });
-                            }
-                        });
+        // 手选结果即使切歌也要保存。与自动查词共用同一串行曲库执行器，确保按用户操作顺序写入。
+        CompletableFuture.supplyAsync(
+                        () -> {
+                            database.saveLyrics(entry, lyrics, artworkUrl);
+                            return artworkUrl == null
+                                    && !ArtworkUrlNormalizer.isValid(database.loadLyrics(entry).artworkUrl());
+                        },
+                        library)
+                .whenCompleteAsync(
+                        (needsArtwork, error) -> {
+                            if (!active(request)) return;
+                            if (error != null) callbacks.status().accept("歌词切换成功，但保存失败");
+                            else if (needsArtwork) healMissingArtwork(entry, request);
+                        },
+                        ui);
     }
 
     /** 先读 Android 数据库缓存，再尝试 FILE 歌曲的同名歌词文件。 */
@@ -165,32 +160,22 @@ final class AndroidLyricsController implements AutoCloseable {
     }
 
     /** 缓存或本地歌词缺少有效封面时，后台异步补全封面并写回数据库。 */
-    private void healMissingArtwork(TrackEntry entry, Lyrics lyrics, long request) {
-        if (closed || artworkLookup == null || entry == null || lyrics == null) {
-            return;
-        }
+    private void healMissingArtwork(TrackEntry entry, long request) {
+        if (artworkLookup == null) return;
         artworkLookup
                 .apply(entry.track())
-                .thenAccept(
+                .thenApplyAsync(
                         rawUrl -> {
                             String artworkUrl = ArtworkUrlNormalizer.normalize(rawUrl);
-                            if (artworkUrl == null) {
-                                return;
-                            }
-                            CompletableFuture.runAsync(
-                                            () -> database.saveLyrics(entry, lyrics, artworkUrl),
-                                            library)
-                                    .thenRun(
-                                            () ->
-                                                    ui.execute(
-                                                            () -> {
-                                                                if (active(request)) {
-                                                                    callbacks
-                                                                            .artwork()
-                                                                            .accept(artworkUrl);
-                                                                }
-                                                            }));
-                        });
+                            if (!active(request) || artworkUrl == null) return null;
+                            return database.fillMissingArtwork(entry, artworkUrl) ? artworkUrl : null;
+                        },
+                        library)
+                .thenAcceptAsync(
+                        url -> {
+                            if (active(request) && url != null) callbacks.artwork().accept(url);
+                        },
+                        ui);
     }
 
     /** 查询 Android 在线歌词，保存有效结果，再投递当前轮次的界面更新。 */
@@ -199,7 +184,7 @@ final class AndroidLyricsController implements AutoCloseable {
         online.apply(entry.track(), duration.getAsLong())
                 .thenApplyAsync(
                         lookup -> {
-                            if (lookup != null)
+                            if (lookup != null && active(request))
                                 database.saveLyrics(entry, lookup.lyrics(), lookup.artworkUrl());
                             return lookup;
                         },

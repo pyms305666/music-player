@@ -12,14 +12,76 @@ import app.musicplayer.model.Track;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** 验证桌面 LyricsService 的历史封面自愈、模板清洗以及切换无封面歌词版本时保留原封面行为。 */
 class LyricsServiceTest {
     @TempDir Path tempDir;
+
+    /** 用可控慢源还原“自动查询开始 → 手动选词 → 自动查询返回”，检查界面及两份持久化结果。 */
+    @Test
+    void manualChoiceSurvivesLateAutomaticLyrics() throws Exception {
+        var started = new CountDownLatch(1);
+        var finish = new CountDownLatch(1);
+        OnlineLyricsProvider slowSource =
+                (track, duration, http) -> {
+                    started.countDown();
+                    try {
+                        assertTrue(finish.await(5, TimeUnit.SECONDS));
+                    } catch (InterruptedException interrupted) {
+                        throw new AssertionError(interrupted);
+                    }
+                    return Optional.of(
+                            new OnlineLyricsResult(
+                                    "自动", "[00:08.00]自动结果", "https://example.org/a.jpg", 10));
+                };
+        var track = new Track(tempDir.resolve("test.mp3"));
+        var cache = tempDir.resolve("cache");
+        var coordinator = new OnlineLyricsCoordinator(List.of(slowSource), null);
+        var pending =
+                new AtomicReference<java.util.concurrent.CompletableFuture<LyricsLookupResult>>();
+        var loading = new AtomicBoolean();
+        try (var db = new MusicDatabase(tempDir.resolve("music.db"));
+                var service = new LyricsService(db, cache, coordinator);
+                var controller =
+                        new DesktopLyricsController(
+                                (song, duration, manual) -> {
+                                    pending.set(service.findLyrics(song, duration));
+                                    return pending.get();
+                                },
+                                Runnable::run,
+                                () -> track,
+                                new DesktopLyricsController.Callbacks(
+                                        loading::set, s -> {}, r -> {}, l -> {}))) {
+            db.saveTracks(List.of(track));
+            controller.load(track, null, false);
+            assertTrue(started.await(5, TimeUnit.SECONDS));
+            assertTrue(loading.get());
+            controller.invalidate();
+            assertEquals(false, loading.get());
+            var chosen = new OnlineLyricsResult(
+                    "手选", "[00:07.00]手选结果", "https://example.org/b.jpg", 20);
+            service.applySelectedCandidate(track, chosen);
+            finish.countDown();
+            pending.get().get(5, TimeUnit.SECONDS);
+
+            var saved = db.loadLyricsLookup(track).orElseThrow();
+            assertEquals(chosen.rawLyrics(), saved.lyrics().rawText());
+            assertEquals(chosen.artworkUrl(), saved.artworkUrl());
+            try (var files = Files.list(cache)) {
+                assertEquals(chosen.rawLyrics(), Files.readString(files.findFirst().orElseThrow()));
+            }
+            assertEquals(chosen.rawLyrics(),
+                    service.findLyrics(track, null).get(5, TimeUnit.SECONDS).lyrics().rawText());
+        }
+    }
 
     @Test
     void healsBrokenTemplateArtworkAndPreservesCoverWhenCandidateHasNone() throws Exception {

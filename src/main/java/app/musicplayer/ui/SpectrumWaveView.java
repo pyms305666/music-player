@@ -1,5 +1,7 @@
 package app.musicplayer.ui;
 
+import app.musicplayer.util.AudioSpectrumAnalyzer;
+
 import java.util.Arrays;
 
 import javafx.animation.AnimationTimer;
@@ -13,13 +15,11 @@ import javafx.scene.paint.Stop;
 
 /** 高动态对称纤细声波条：频谱重塑、60fps 弹性律动、慢落峰值小帽与高潮柔光辉映，暂停后自动停帧省电。 */
 public final class SpectrumWaveView extends StackPane {
-    static final int BAR_COUNT = 32;
+    static final int BAR_COUNT = AudioSpectrumAnalyzer.BAR_COUNT;
     private static final double COMPACT_HEIGHT = 38.0;
     private static final double IMMERSIVE_HEIGHT = 58.0;
     private static final double MIN_BAR_HEIGHT = 3.0;
     private static final double PEAK_HEADROOM = 7.0;
-    private static final double PEAK_HOLD_SECONDS = 0.18;
-    private static final double PEAK_GRAVITY = 2.3;
     private static final double ACTIVE_EPSILON = 0.008;
 
     private final Canvas canvas = new Canvas(240, COMPACT_HEIGHT);
@@ -43,6 +43,7 @@ public final class SpectrumWaveView extends StackPane {
     private double prevFrameEnergy;
     private double climaxTarget;
     private double climaxGlow;
+    private final double[] sorted = new double[BAR_COUNT];
 
     /** 创建声波条并绑定容器宽度、高度与可见性监听。 */
     public SpectrumWaveView() {
@@ -84,125 +85,11 @@ public final class SpectrumWaveView extends StackPane {
         redraw();
     }
 
-    /** 将 MediaPlayer 频谱分贝数组重塑并映射到对称、高频补偿、高动态对比的目标高度（0.0 - 1.0）。 */
-    static void mapBandsToBars(float[] magnitudes, float thresholdDb, double[] outTargets) {
-        if (outTargets == null || outTargets.length == 0) {
-            return;
-        }
-        int barCount = outTargets.length;
-        if (magnitudes == null || magnitudes.length == 0 || thresholdDb >= 0f) {
-            Arrays.fill(outTargets, 0.0);
-            return;
-        }
-        double span = Math.abs(thresholdDb);
-        int usableBands = Math.min(magnitudes.length, 36);
-        int half = barCount / 2;
-        if (half <= 0) {
-            double norm = normalizeBand(magnitudes[0], thresholdDb, span);
-            outTargets[0] = shapeBarValue(norm, 0.0);
-            return;
-        }
+    private boolean reducedMotion;
 
-        for (int i = 0; i < half; i++) {
-            double centerDist = half <= 1 ? 0.0 : (double) i / (half - 1);
-            double normStart = Math.pow(i / (double) half, 1.35);
-            double normEnd = Math.pow((i + 1) / (double) half, 1.35);
-            int startBand = Math.min(usableBands - 1, Math.max(0, (int) Math.floor(normStart * usableBands)));
-            int endBand =
-                    Math.min(
-                            usableBands,
-                            Math.max(startBand + 1, (int) Math.ceil(normEnd * usableBands)));
-
-            double maxNorm = 0.0;
-            double sumNorm = 0.0;
-            int count = 0;
-            for (int b = startBand; b < endBand; b++) {
-                double n = normalizeBand(magnitudes[b], thresholdDb, span);
-                if (n > maxNorm) {
-                    maxNorm = n;
-                }
-                sumNorm += n;
-                count++;
-            }
-            double avgNorm = count > 0 ? sumNorm / count : 0.0;
-            double combined = 0.68 * maxNorm + 0.32 * avgNorm;
-            double value = shapeBarValue(combined, centerDist);
-
-            outTargets[half - 1 - i] = value;
-            outTargets[half + i] = value;
-        }
-        if (barCount % 2 == 1) {
-            double norm = normalizeBand(magnitudes[usableBands - 1], thresholdDb, span);
-            outTargets[barCount - 1] = shapeBarValue(norm, 1.0);
-        }
-    }
-
-    private static double normalizeBand(float mag, float thresholdDb, double span) {
-        if (!Float.isFinite(mag)) {
-            return 0.0;
-        }
-        return clamp((mag - thresholdDb) / span, 0.0, 1.0);
-    }
-
-    private static double shapeBarValue(double combined, double centerDist) {
-        // 粉红噪声斜率补偿，唤醒中高频旋律与击打感。
-        double tiltGain = 1.0 + 0.65 * Math.pow(centerDist, 0.85);
-        double tilted = combined * tiltGain;
-        double gated = Math.max(0.0, (tilted - 0.05) / 0.95);
-        double contrasted = Math.pow(Math.min(1.0, gated), 1.32);
-        // 柔和对称拱形包络：保留边缘活力，同时中心略高突出律动层次。
-        double envelope = 0.62 + 0.38 * Math.cos(centerDist * Math.PI * 0.42);
-        return clamp(contrasted * envelope, 0.0, 1.0);
-    }
-
-    /** 执行一帧与帧率无关的弹性柱高及峰值小帽重力物理更新；仍有可见能量时返回 true。 */
-    static boolean stepPhysics(
-            double dt,
-            double[] targets,
-            double[] levels,
-            double[] peakLevels,
-            double[] peakHoldTimers,
-            double[] peakVelocities) {
-        double clampedDt = Double.isFinite(dt) ? clamp(dt, 0.004, 0.05) : 0.016;
-        double riseAlpha = 1.0 - Math.exp(-clampedDt * 24.0);
-        double fallAlpha = 1.0 - Math.exp(-clampedDt * 7.8);
-        boolean anyActive = false;
-
-        int count =
-                Math.min(
-                        Math.min(targets.length, levels.length),
-                        Math.min(
-                                peakLevels.length,
-                                Math.min(peakHoldTimers.length, peakVelocities.length)));
-        for (int i = 0; i < count; i++) {
-            double target = clamp(targets[i], 0.0, 1.0);
-            double alpha = target >= levels[i] ? riseAlpha : fallAlpha;
-            levels[i] = clamp(levels[i] + (target - levels[i]) * alpha, 0.0, 1.0);
-            if (levels[i] < ACTIVE_EPSILON && target <= 0.0) {
-                levels[i] = 0.0;
-            }
-
-            if (levels[i] >= peakLevels[i]) {
-                peakLevels[i] = levels[i];
-                peakHoldTimers[i] = PEAK_HOLD_SECONDS;
-                peakVelocities[i] = 0.0;
-            } else if (peakHoldTimers[i] > 0.0) {
-                peakHoldTimers[i] = Math.max(0.0, peakHoldTimers[i] - clampedDt);
-            } else {
-                peakVelocities[i] += PEAK_GRAVITY * clampedDt;
-                peakLevels[i] = Math.max(levels[i], peakLevels[i] - peakVelocities[i] * clampedDt);
-            }
-            if (peakLevels[i] < ACTIVE_EPSILON && levels[i] == 0.0) {
-                peakLevels[i] = 0.0;
-                peakHoldTimers[i] = 0.0;
-                peakVelocities[i] = 0.0;
-            }
-
-            if (levels[i] >= ACTIVE_EPSILON || peakLevels[i] >= ACTIVE_EPSILON) {
-                anyActive = true;
-            }
-        }
-        return anyActive;
+    /** 节能时仍按真实帧间隔更新物理过程，减少画布重绘次数。 */
+    public void setReducedMotion(boolean reduced) {
+        reducedMotion = reduced;
     }
 
     /** 接收实时频谱数据，执行自适应增益、瞬态爆发增强、空间耦合与高潮能量估算。 */
@@ -210,7 +97,7 @@ public final class SpectrumWaveView extends StackPane {
         if (!playing || !isVisible()) {
             return;
         }
-        mapBandsToBars(magnitudes, thresholdDb, rawTargets);
+        AudioSpectrumAnalyzer.mapBandsToBars(magnitudes, thresholdDb, rawTargets);
 
         double frameMax = 0.0;
         for (int i = 0; i < BAR_COUNT; i++) {
@@ -239,7 +126,7 @@ public final class SpectrumWaveView extends StackPane {
             targets[i] = clamp(0.11 * left + 0.78 * boostedTargets[i] + 0.11 * right, 0.0, 1.0);
         }
 
-        double[] sorted = targets.clone();
+        System.arraycopy(targets, 0, sorted, 0, BAR_COUNT);
         Arrays.sort(sorted);
         double energySum = 0.0;
         int topStart = BAR_COUNT / 2;
@@ -349,6 +236,7 @@ public final class SpectrumWaveView extends StackPane {
                     new AnimationTimer() {
                         @Override
                         public void handle(long now) {
+                            if (reducedMotion && now - lastFrameNanos < 30_000_000L) return;
                             double dt =
                                     lastFrameNanos == 0L
                                             ? 0.016
@@ -357,7 +245,7 @@ public final class SpectrumWaveView extends StackPane {
                             double clampedDt = clamp(dt, 0.004, 0.05);
 
                             boolean anyActive =
-                                    stepPhysics(
+                                    AudioSpectrumAnalyzer.stepPhysics(
                                             clampedDt,
                                             targets,
                                             levels,

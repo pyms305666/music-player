@@ -359,6 +359,21 @@ public final class AndroidMusicDatabase extends SQLiteOpenHelper
                 .insertWithOnConflict("lyrics", null, values, SQLiteDatabase.CONFLICT_REPLACE);
     }
 
+    /** 补图只能修改仍缺失或无效的封面，不能把发起查询时的旧歌词一并写回。 */
+    public boolean fillMissingArtwork(TrackEntry entry, String artworkUrl) {
+        CachedLyrics cached = loadLyrics(entry);
+        if (cached == null || ArtworkUrlNormalizer.isValid(cached.artworkUrl())) return false;
+        ContentValues values = new ContentValues();
+        values.put("artwork_url", artworkUrl);
+        return getWritableDatabase()
+                        .update(
+                                "lyrics",
+                                values,
+                                "path=? AND coalesce(artwork_url,'')=?",
+                                new String[] {entry.key(), cached.artworkUrl() == null ? "" : cached.artworkUrl()})
+                == 1;
+    }
+
     /** 检查歌曲位置是否已经登记到数据库。 */
     private boolean locationExists(String location, TrackEntry.StorageType storageType) {
         if (storageType == TrackEntry.StorageType.FILE) {

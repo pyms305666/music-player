@@ -19,9 +19,7 @@ public final class PlaylistSongMatcher {
 
     /** 应用本组件的名称、身份或搜索规则，检查候选是否匹配。 */
     public static boolean matches(OnlineTrackInfo expected, OnlineTrackInfo candidate) {
-        if (expected.primaryId() != null
-                && !expected.primaryId().isBlank()
-                && expected.identity().equals(candidate.identity())) return true;
+        if (expected.hasPrimaryId() && expected.identity().equals(candidate.identity())) return true;
         if (!known(expected.artist())
                 || !known(candidate.artist())
                 || !artists(expected.artist()).equals(artists(candidate.artist()))) return false;
@@ -62,9 +60,7 @@ public final class PlaylistSongMatcher {
             OnlineTrackInfo expected, List<OnlineTrackInfo> results, boolean exactOnly) {
         Map<String, OnlineTrackInfo> unique = new LinkedHashMap<>();
         for (var info : results)
-            if (info.primaryId() != null
-                    && !info.primaryId().isBlank()
-                    && (!exactOnly || matches(expected, info)))
+            if (info.hasPrimaryId() && (!exactOnly || matches(expected, info)))
                 unique.putIfAbsent(info.identity(), info);
         return unique.values().stream()
                 .sorted(

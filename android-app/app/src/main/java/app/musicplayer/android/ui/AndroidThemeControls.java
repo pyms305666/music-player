@@ -57,18 +57,18 @@ public final class AndroidThemeControls {
             bgDrawable.setCornerRadius(radiusPx);
             bgDrawable.setColor(0x24FFFFFF);
 
-            progressDrawable =
+            GradientDrawable gradient =
                     new GradientDrawable(
                             GradientDrawable.Orientation.LEFT_RIGHT,
                             new int[] {
                                 DynamicThemeColors.DEFAULT_AMBIENT_RGB,
                                 DynamicThemeColors.DEFAULT_ACCENT_GLOW_RGB
                             });
-            progressDrawable.setShape(GradientDrawable.RECTANGLE);
-            progressDrawable.setCornerRadius(radiusPx);
+            gradient.setShape(GradientDrawable.RECTANGLE);
+            gradient.setCornerRadius(radiusPx);
 
             ClipDrawable progressClip =
-                    new ClipDrawable(progressDrawable, Gravity.START, ClipDrawable.HORIZONTAL);
+                    new ClipDrawable(gradient, Gravity.START, ClipDrawable.HORIZONTAL);
 
             LayerDrawable layers = new LayerDrawable(new Drawable[] {bgDrawable, progressClip});
             layers.setId(0, android.R.id.background);
@@ -85,6 +85,11 @@ public final class AndroidThemeControls {
             seekBar.setProgressBackgroundTintList(null);
             seekBar.setThumbTintList(null);
             seekBar.setProgressDrawable(layers);
+            // SeekBar 安装轨道时会为着色单独复制子图层。必须拿到实际在绘制的渐变，
+            // 否则更新的只是安装前的模板，切换封面后轨道仍会停留在初始蓝色。
+            var installed = (LayerDrawable) seekBar.getProgressDrawable();
+            var clip = (ClipDrawable) installed.findDrawableByLayerId(android.R.id.progress);
+            progressDrawable = (GradientDrawable) clip.getDrawable();
             seekBar.setThumb(thumbDrawable);
             int pad = Math.round(9f * density);
             seekBar.setThumbOffset(pad);
@@ -161,14 +166,24 @@ public final class AndroidThemeControls {
 
         public DynamicGlassPanelStyle(
                 View target, float cornerRadiusDp, float topAlpha, float bottomAlpha) {
-            float density = target.getResources().getDisplayMetrics().density;
+            this(target.getContext(), cornerRadiusDp, topAlpha, bottomAlpha);
+            target.setBackground(drawable);
+        }
+
+        /** 窗口和下拉菜单由系统持有背景，沿用页面面板的材质，不给弹层内每个列表项重复铺底。 */
+        public DynamicGlassPanelStyle(
+                Context context, float cornerRadiusDp, float topAlpha, float bottomAlpha) {
+            float density = context.getResources().getDisplayMetrics().density;
             this.drawable =
                     new GlassDrawable(
                             cornerRadiusDp * density,
                             density,
                             topAlpha,
                             bottomAlpha);
-            target.setBackground(drawable);
+        }
+
+        public Drawable background() {
+            return drawable;
         }
 
         /** 同步封面主色与强调色，原地更新玻璃底色与顶部环境反光而不重建 Drawable。 */

@@ -34,7 +34,6 @@ public final class AndroidOnlineTasks implements AutoCloseable {
     private final Executor ui;
     private final Controls controls;
     private final Consumer<String> status;
-    private final Runnable beforeSearch;
     private final DownloadController<TrackEntry> downloads;
     private CancellableTask<OnlineSearchSnapshot> search;
     private boolean searching;
@@ -46,13 +45,11 @@ public final class AndroidOnlineTasks implements AutoCloseable {
             OnlineMusicSearchService service,
             Executor ui,
             Controls controls,
-            Consumer<String> status,
-            Runnable beforeSearch) {
+            Consumer<String> status) {
         this.service = service;
         this.ui = ui;
         this.controls = controls;
         this.status = status;
-        this.beforeSearch = beforeSearch;
         downloads =
                 new DownloadController<>(
                         service,
@@ -81,7 +78,6 @@ public final class AndroidOnlineTasks implements AutoCloseable {
     public void search() {
         if (closed) return;
         long request = ++generation;
-        beforeSearch.run();
         service.cancelPreview();
         String query = controls.query().getText().toString();
         controls.results().clearSelection();

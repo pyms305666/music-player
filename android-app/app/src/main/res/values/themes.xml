@@ -12,6 +12,39 @@
         <item name="colorPrimary">@color/accent</item>
         <item name="colorSecondary">@color/accent</item>
         <item name="colorSurface">@color/surface</item>
+        <item name="colorOnSurface">@color/text_primary</item>
+        <item name="android:textColorPrimary">@color/text_primary</item>
+        <item name="android:textColorSecondary">@color/text_secondary</item>
         <item name="android:colorAccent">@color/accent</item>
+    </style>
+
+    <!-- 列表行、正文和自定义输入框共享深色玻璃上的高对比前景，避免跟随系统浅色主题变黑。 -->
+    <style name="GlassDialogTheme" parent="ThemeOverlay.MaterialComponents.MaterialAlertDialog">
+        <item name="android:textColorPrimary">@color/text_primary</item>
+        <item name="android:textColorSecondary">#D9E5F3</item>
+        <item name="android:textColorHint">@color/glass_secondary</item>
+        <item name="colorOnSurface">@color/text_primary</item>
+        <item name="colorControlNormal">@color/glass_secondary</item>
+        <item name="colorControlActivated">@color/text_primary</item>
+        <item name="android:colorControlHighlight">#27FFFFFF</item>
+        <item name="colorControlHighlight">#27FFFFFF</item>
+        <!-- Material 的列表项和正文默认还会叠一层低透明度，直接给各自的文字样式指定实色。 -->
+        <item name="materialAlertDialogTitleTextStyle">@style/GlassDialogTitle</item>
+        <item name="materialAlertDialogBodyTextStyle">@style/GlassDialogBody</item>
+        <item name="android:checkedTextViewStyle">@style/GlassDialogChoice</item>
+    </style>
+
+    <style name="GlassDialogTitle" parent="MaterialAlertDialog.MaterialComponents.Title.Text">
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="android:textSize">17sp</item>
+    </style>
+
+    <style name="GlassDialogBody" parent="MaterialAlertDialog.MaterialComponents.Body.Text">
+        <item name="android:textColor">#E1EAF6</item>
+    </style>
+
+    <style name="GlassDialogChoice" parent="Widget.MaterialComponents.CheckedTextView">
+        <item name="android:textColor">#E1EAF6</item>
+        <item name="android:textSize">14sp</item>
     </style>
 </resources>

@@ -53,7 +53,7 @@
         android:layout_marginTop="4dp"
         android:ellipsize="end"
         android:maxLines="1"
-        android:textColor="@color/text_secondary"
+        android:textColor="@color/glass_secondary"
         android:textSize="11sp"
         android:visibility="gone" />
 
@@ -64,6 +64,6 @@
         android:layout_marginTop="4dp"
         android:ellipsize="end"
         android:maxLines="2"
-        android:textColor="@color/text_secondary"
+        android:textColor="@color/glass_secondary"
         android:textSize="12sp" />
 </LinearLayout>

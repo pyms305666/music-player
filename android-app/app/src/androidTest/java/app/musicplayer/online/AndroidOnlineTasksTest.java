@@ -207,8 +207,7 @@ public class AndroidOnlineTasksTest {
                                                 search.get(),
                                                 download.get(),
                                                 adapter.get()),
-                                        status::set,
-                                        () -> {}));
+                                        status::set));
                         tasks.get().search();
                     });
             await(() -> adapter.get().getItemCount() == 1);

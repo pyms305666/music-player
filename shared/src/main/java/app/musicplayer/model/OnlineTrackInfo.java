@@ -64,7 +64,12 @@ public record OnlineTrackInfo(
         return availability == Availability.AVAILABLE;
     }
 
-    /** 组合来源及歌曲标识，生成跨列表稳定的歌曲身份。 */
+    /** 部分分享页只提供曲名或次要编号；此时不能按“来源 + 空主 ID”认定为同一录音。 */
+    public boolean hasPrimaryId() {
+        return primaryId != null && !primaryId.isBlank();
+    }
+
+    /** 组合来源及歌曲标识。需要据此合并歌曲时，先通过 hasPrimaryId 确认主 ID 可用。 */
     public String identity() {
         return (source == null ? "" : source) + "|" + (primaryId == null ? "" : primaryId);
     }

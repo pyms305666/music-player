@@ -1,4 +1,10 @@
-# ZA音乐 4.2.5
+# ZA音乐 5.3.0
+
+[下载 Windows 安装程序和 Android 正式版](https://github.com/pyms305666/music-player/releases/tag/5.3.0) · [更新说明](docs/release-5.3.0.md) · [双端界面截图](docs/glass-5.3.0.md)
+
+Windows 顶栏打开「播放队列」或「播放工具」，Android 右上角打开「队列」或「更多」。新版支持逐曲歌词校准、独立在线预览、队列插播、曲目详情、五段均衡器、音量均衡、曲间淡化、睡眠定时和动效选择。Windows 还增加了置顶迷你播放器。
+
+详见 [5.3.0 使用说明、截图与定向验证](docs/upgrade-5.3.0.md) 和 [5.2.1 问题对照](docs/review-5.2.1.md)。音效和过渡默认关闭。
 
 项目结构和每个自写文件的用途见 [详细项目说明](docs/PROJECT_GUIDE.md)。全部实际目录、文件、工具、缓存和构建产物可在 [离线全量附录](docs/PROJECT_INVENTORY.html) 中搜索，更新方法见说明末尾。
 

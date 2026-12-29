@@ -5,6 +5,8 @@ import app.musicplayer.online.PlaylistImportService;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
@@ -14,6 +16,7 @@ import java.util.function.Supplier;
 public final class PlaylistWorkspace implements AutoCloseable {
     public final PlaylistStore store;
     public final PlaylistDownloads downloads;
+    private final Executor ui;
     private final PlaylistImportService importer = new PlaylistImportService();
     private final ExecutorService io =
             Executors.newSingleThreadExecutor(r -> new Thread(r, "playlist-library"));
@@ -22,6 +25,7 @@ public final class PlaylistWorkspace implements AutoCloseable {
     public PlaylistWorkspace(
             PlaylistStore store, Path scratch, PlaylistDownloads.Publisher publisher, Executor ui) {
         this.store = store;
+        this.ui = ui;
         downloads = new PlaylistDownloads(store, scratch, publisher, ui);
     }
 
@@ -38,6 +42,55 @@ public final class PlaylistWorkspace implements AutoCloseable {
     /** 读取已保存的歌单列表。 */
     public CompletableFuture<List<NamedPlaylist>> list() {
         return work(store::loadPlaylists);
+    }
+
+    /**
+     * 一个歌单页面持有一个刷新器，状态只在 UI 线程读写。下载状态通知密集时，正在读取的
+     * 快照先用于显示进度，期间收到的所有通知只触发一次补读，确保最终状态也能到达页面。
+     */
+    public final class ListRefresh {
+        private final BiConsumer<List<NamedPlaylist>, Throwable> display;
+        private CompletableFuture<List<NamedPlaylist>> reading;
+        private boolean visible, pending;
+        private final Consumer<String> changed =
+                id -> {
+                    if (reading == null) reload();
+                    else pending = true;
+                };
+
+        public ListRefresh(BiConsumer<List<NamedPlaylist>, Throwable> display) {
+            this.display = display;
+        }
+
+        /** 页面可见后接收下载状态，初次读取由页面在文件检查结束后发起。 */
+        public void start() {
+            visible = true;
+            downloads.listen(changed);
+        }
+
+        /** 离开时丢弃旧快照和补读请求，下载本身继续运行。 */
+        public void stop() {
+            downloads.unlisten(changed);
+            visible = false;
+            reading = null;
+            pending = false;
+        }
+
+        /** 用户编辑、导入后主动刷新时直接取新快照，之前排队的结果不得覆盖用户的新选择。 */
+        public void reload() {
+            if (!visible) return;
+            pending = false;
+            var request = list();
+            reading = request;
+            request.whenCompleteAsync(
+                    (values, error) -> {
+                        if (request != reading) return;
+                        reading = null;
+                        if (pending) reload();
+                        display.accept(values, error);
+                    },
+                    ui);
+        }
     }
 
     /** 检查歌单条目的位置可读性并刷新本地或缺失状态。 */
@@ -78,9 +131,12 @@ public final class PlaylistWorkspace implements AutoCloseable {
                         if (existingId != null) {
                             var existing = store.findPlaylist(existingId).orElseThrow();
                             Map<String, ArrayDeque<NamedPlaylist.Entry>> old = new HashMap<>();
-                            for (var e : existing.entries())
-                                old.computeIfAbsent(e.track().identity(), k -> new ArrayDeque<>())
-                                        .add(e);
+                            // 缺主 ID 的条目无法跨导入确认身份，沿用新行的独立 ID。
+                            for (var e : existing.entries()) {
+                                if (e.track().hasPrimaryId())
+                                    old.computeIfAbsent(e.track().identity(), k -> new ArrayDeque<>())
+                                            .add(e);
+                            }
                             List<NamedPlaylist.Entry> merged = new ArrayList<>();
                             for (var e : incoming.entries()) {
                                 var candidates = old.get(e.track().identity());

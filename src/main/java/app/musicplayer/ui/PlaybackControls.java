@@ -58,6 +58,8 @@ public final class PlaybackControls extends VBox {
     private final StackPane trackThumbBox = new StackPane(trackThumbPlaceholder, trackThumbView);
     private final boolean mobileMode;
 
+    private final javafx.beans.property.BooleanProperty playing =
+            new javafx.beans.property.SimpleBooleanProperty();
     private boolean seeking;
     private double totalDurationSeconds;
     private double lastNonZeroVolume = 0.75;
@@ -320,6 +322,13 @@ public final class PlaybackControls extends VBox {
         return timeLabel;
     }
 
+    /** 迷你窗口绑定真实播放条，在线预览或打开其他页面不改变这里的元数据。 */
+    javafx.beans.value.ObservableValue<String> trackCaption() {
+        return trackTitleLabel.textProperty().concat("　·　").concat(trackArtistLabel.textProperty());
+    }
+
+    javafx.beans.property.ReadOnlyBooleanProperty playingProperty() { return playing; }
+
     /** 更新控制栏显示的歌名与歌手。 */
     public void setTrackInfo(String title, String artist) {
         trackTitleLabel.setText(title == null || title.isBlank() ? "未播放歌曲" : title);
@@ -372,6 +381,7 @@ public final class PlaybackControls extends VBox {
 
     /** 根据实际播放状态切换播放或暂停按钮外观。 */
     public void setPlaying(boolean playing) {
+        this.playing.set(playing);
         if (mobileMode) {
             playPauseButton.setText(playing ? "⏸" : "▶");
         } else {

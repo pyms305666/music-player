@@ -230,6 +230,71 @@ public class PlaybackServiceTest {
         fail("Expected audio did not advance; " + playbackDiagnostics());
     }
 
+    /** 使用临时静音 WAV，验证页面退出后定时依然由服务执行，且定时为一次性。 */
+    @Test
+    public void sleepTimerPausesInBackgroundAndAtTrackEnd() throws Exception {
+        var prefs = PlaybackTools.preferences(context());
+        long previous = prefs.getLong(PlaybackTools.TIMER, 0);
+        try {
+            start(List.of(audio("sleep-first", 4), audio("sleep-next", 5)), Player.REPEAT_MODE_ALL);
+            closeActivity();
+            main(() -> prefs.edit()
+                    .putLong(PlaybackTools.TIMER, android.os.SystemClock.elapsedRealtime() + 650)
+                    .apply());
+            awaitPlaying(false);
+            main(() -> {
+                assertEquals(0, prefs.getLong(PlaybackTools.TIMER, 0));
+                assertEquals(0, controller.getCurrentMediaItemIndex());
+                controller.seekTo(0);
+                prefs.edit().putLong(PlaybackTools.TIMER, PlaybackTools.END_OF_TRACK).apply();
+                controller.play();
+            });
+            awaitPlaying(true);
+            awaitPlaying(false);
+            main(() -> {
+                assertEquals(0, prefs.getLong(PlaybackTools.TIMER, 0));
+                assertFalse(controller.getPlayWhenReady());
+                assertEquals(0, controller.getCurrentMediaItemIndex());
+                assertEquals(2, controller.getMediaItemCount());
+            });
+        } finally {
+            main(() -> prefs.edit().putLong(PlaybackTools.TIMER, previous).apply());
+        }
+    }
+
+    /** 比正常曲尾提前两秒接入下一曲，确保控制器仍管理完整队列及原来的静音值。 */
+    @Test
+    public void crossfadeTransfersQueueBeforeNaturalEndAndKeepsUserVolume() throws Exception {
+        var prefs = PlaybackTools.preferences(context());
+        int fade = prefs.getInt("fade", 0);
+        int seconds = prefs.getInt("seconds", 3);
+        try {
+            main(() -> prefs.edit().putInt("fade", PlaybackTools.CROSSFADE)
+                    .putInt("seconds", 2).apply());
+            start(List.of(audio("overlap-first", 7), audio("overlap-next", 8)), Player.REPEAT_MODE_ALL);
+            long start = android.os.SystemClock.elapsedRealtime();
+            for (int i = 0; i < 78; i++) {
+                var second = new AtomicReference<>(false);
+                main(() -> second.set(controller.getCurrentMediaItemIndex() == 1 && controller.isPlaying()));
+                if (second.get()) break;
+                Thread.sleep(100);
+            }
+            long elapsed = android.os.SystemClock.elapsedRealtime() - start;
+            assertTrue("Expected overlap before natural end at 7s, elapsed=" + elapsed,
+                    elapsed < 6400);
+            main(() -> {
+                assertEquals("overlap-next", controller.getCurrentMediaItem().mediaId);
+                assertEquals(2, controller.getMediaItemCount());
+                assertEquals(0f, controller.getVolume(), 0f);
+                assertEquals(Player.REPEAT_MODE_ALL, controller.getRepeatMode());
+                controller.pause();
+            });
+            awaitPlaying(false);
+        } finally {
+            main(() -> prefs.edit().putInt("fade", fade).putInt("seconds", seconds).apply());
+        }
+    }
+
     // No URI or personal song identifiers: diagnostics are safe on the user's library too.
     /** 收集播放服务、队列和媒体通知状态以诊断失败。 */
     private String playbackDiagnostics() {

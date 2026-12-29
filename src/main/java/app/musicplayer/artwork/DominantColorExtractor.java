@@ -185,25 +185,4 @@ public final class DominantColorExtractor {
         }
         return result;
     }
-
-    /** 提取频谱低中频段（前 7 个频段）归一化能量并做快升慢落指数平滑，输出范围 [0.0, 1.0]。 */
-    public static double smoothEnergy(double previous, float[] magnitudes, float thresholdDb) {
-        double prev = Double.isFinite(previous) ? Math.max(0.0, Math.min(1.0, previous)) : 0.0;
-        if (magnitudes == null || magnitudes.length == 0 || thresholdDb >= 0f) {
-            return prev * 0.82 < 0.01 ? 0.0 : prev * 0.82;
-        }
-        int bands = Math.min(7, magnitudes.length);
-        double span = Math.abs(thresholdDb);
-        double sum = 0.0;
-        for (int i = 0; i < bands; i++) {
-            float mag = magnitudes[i];
-            if (!Float.isFinite(mag)) continue;
-            double normalized = Math.max(0.0, Math.min(1.0, (mag - thresholdDb) / span));
-            sum += normalized;
-        }
-        double target = sum / bands;
-        double alpha = target >= prev ? 0.38 : 0.18;
-        double next = prev + (target - prev) * alpha;
-        return Math.max(0.0, Math.min(1.0, next));
-    }
 }

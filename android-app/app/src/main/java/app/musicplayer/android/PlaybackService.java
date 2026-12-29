@@ -1,15 +1,7 @@
 package app.musicplayer.android;
 
 import androidx.annotation.Nullable;
-import androidx.media3.common.AudioAttributes;
-import androidx.media3.common.C;
 import androidx.media3.common.Player;
-import androidx.media3.common.audio.AudioProcessor;
-import androidx.media3.exoplayer.DefaultRenderersFactory;
-import androidx.media3.exoplayer.ExoPlayer;
-import androidx.media3.exoplayer.audio.AudioSink;
-import androidx.media3.exoplayer.audio.DefaultAudioSink;
-import androidx.media3.exoplayer.audio.TeeAudioProcessor;
 import androidx.media3.session.DefaultMediaNotificationProvider;
 import androidx.media3.session.MediaSession;
 import androidx.media3.session.MediaSessionService;
@@ -21,6 +13,7 @@ import androidx.media3.session.MediaSessionService;
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 public final class PlaybackService extends MediaSessionService {
     private MediaSession session;
+    private PlaybackTransitions playback;
     private int notificationId = new java.util.Random().nextInt(Integer.MAX_VALUE - 1) + 1;
     private boolean notificationCycleEnded = true;
 
@@ -28,37 +21,8 @@ public final class PlaybackService extends MediaSessionService {
     @Override
     public void onCreate() {
         super.onCreate();
-        DefaultRenderersFactory renderersFactory =
-                new DefaultRenderersFactory(this) {
-                    @Override
-                    protected AudioSink buildAudioSink(
-                            android.content.Context context,
-                            boolean enableFloatOutput,
-                            boolean enableAudioTrackPlaybackParams) {
-                        return new DefaultAudioSink.Builder(context)
-                                .setEnableFloatOutput(enableFloatOutput)
-                                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                                .setAudioProcessors(
-                                        new AudioProcessor[] {
-                                            new TeeAudioProcessor(AudioSpectrumBus.audioSink())
-                                        })
-                                .build();
-                    }
-                };
-        ExoPlayer player =
-                new ExoPlayer.Builder(this, renderersFactory)
-                        .setAudioAttributes(
-                                new AudioAttributes.Builder()
-                                        .setUsage(C.USAGE_MEDIA)
-                                        .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                                        .build(),
-                                true)
-                        .setHandleAudioBecomingNoisy(true)
-                        .setWakeMode(C.WAKE_MODE_LOCAL)
-                        .build();
-        player.setRepeatMode(Player.REPEAT_MODE_ALL);
-        player.setVolume(0.7f);
-        player.addListener(
+        playback = new PlaybackTransitions(
+                this,
                 new Player.Listener() {
                     /** 播放队列变化时同步服务保存的状态与媒体通知。 */
                     @Override
@@ -66,7 +30,8 @@ public final class PlaybackService extends MediaSessionService {
                             androidx.media3.common.Timeline timeline, int reason) {
                         if (timeline.isEmpty()) notificationCycleEnded = true;
                     }
-                });
+                },
+                player -> session.setPlayer(player));
         setMediaNotificationProvider(
                 new DefaultMediaNotificationProvider.Builder(this)
                         .setNotificationIdProvider(
@@ -99,7 +64,7 @@ public final class PlaybackService extends MediaSessionService {
                         new android.content.Intent(this, MainActivity.class),
                         android.app.PendingIntent.FLAG_IMMUTABLE
                                 | android.app.PendingIntent.FLAG_UPDATE_CURRENT);
-        session = new MediaSession.Builder(this, player).setSessionActivity(openApp).build();
+        session = new MediaSession.Builder(this, playback.player()).setSessionActivity(openApp).build();
     }
 
     /** 向媒体控制器提供本服务持有的 MediaSession。 */
@@ -113,7 +78,7 @@ public final class PlaybackService extends MediaSessionService {
     @Override
     public void onDestroy() {
         if (session != null) {
-            session.getPlayer().release();
+            playback.close();
             session.release();
             session = null;
         }

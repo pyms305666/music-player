@@ -28,7 +28,7 @@
             android:maxLines="1"
             android:paddingHorizontal="12dp"
             android:textColor="@color/text_primary"
-            android:textColorHint="@color/text_secondary"
+            android:textColorHint="@color/glass_secondary"
             android:textSize="13sp" />
 
         <com.google.android.material.button.MaterialButton
@@ -64,7 +64,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:text="@string/lyrics_picker_searching"
-            android:textColor="@color/text_secondary"
+            android:textColor="@color/glass_secondary"
             android:textSize="12sp" />
     </LinearLayout>
 

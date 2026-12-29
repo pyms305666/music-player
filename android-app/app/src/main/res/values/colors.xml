@@ -10,6 +10,7 @@
     <color name="surface_glass_card">#B318202E</color>
     <color name="text_primary">#F4F7FB</color>
     <color name="text_secondary">#8F9CAE</color>
+    <color name="glass_secondary">#C7D5E7</color>
     <color name="text_muted">#637082</color>
     <color name="text_on_accent">#FFFFFFFF</color>
     <color name="accent">#4FA5FF</color>

@@ -1,7 +1,7 @@
 package app.musicplayer.playback;
 
+import java.io.BufferedInputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
@@ -28,18 +28,21 @@ public final class AudioFileInspector {
         if (path == null || !Files.isRegularFile(path)) {
             return AudioFormat.UNKNOWN;
         }
-        byte[] header = readHeader(path);
+        return detectHeader(readHeader(path));
+    }
+
+    /** 详情面板可以复用同一份文件头，同时判断容器和音频参数。 */
+    AudioFormat detectHeader(byte[] header) {
         if (header.length < 4) {
             return AudioFormat.UNKNOWN;
         }
         if (containsAscii(header, "ftyp", 0, 64)) {
             return AudioFormat.MP4;
         }
-        int offset = skipId3Header(header);
-        if (isMp3FrameHeader(header, offset)) {
+        if (isMp3FrameHeader(header)) {
             return AudioFormat.MP3;
         }
-        if (isAdtsHeader(header, offset)) {
+        if (isAdtsHeader(header)) {
             return AudioFormat.RAW_AAC;
         }
         return AudioFormat.UNKNOWN;
@@ -53,7 +56,11 @@ public final class AudioFileInspector {
         if (path == null || !Files.isRegularFile(path)) {
             return null;
         }
-        byte[] header = readHeader(path);
+        return qualityFromHeader(readHeader(path));
+    }
+
+    /** 播放条和歌曲详情共用同一套格式、MP3 码率识别规则。 */
+    QualityInfo qualityFromHeader(byte[] header) {
         if (header.length < 4) {
             return null;
         }
@@ -69,17 +76,26 @@ public final class AudioFileInspector {
         if (containsAscii(header, "ftyp", 0, 64)) {
             return new QualityInfo("AAC", false);
         }
-        int offset = skipId3Header(header);
-        if (isAdtsHeader(header, offset)) {
+        if (isAdtsHeader(header)) {
             return new QualityInfo("AAC", false);
         }
-        String mp3 = mp3BitrateLabel(header, offset);
+        String mp3 = mp3BitrateLabel(header);
         return mp3 == null ? null : new QualityInfo(mp3, false);
     }
 
-    /** 读取文件头采样字节，读取失败时返回空数组。 */
-    private byte[] readHeader(Path path) {
-        try (InputStream input = Files.newInputStream(path)) {
+    /** 只读取音频开头。ID3 封面常远超 512 字节，按标签长度跳过，避免把封面数据识别为音频帧。 */
+    byte[] readHeader(Path path) {
+        try (var input = new BufferedInputStream(Files.newInputStream(path))) {
+            input.mark(10);
+            byte[] tag = input.readNBytes(10);
+            if (tag.length == 10 && tag[0] == 'I' && tag[1] == 'D' && tag[2] == '3') {
+                // ID3v2 的大小字段每个字节只使用低 7 位，不包含已读取的 10 字节标签头。
+                int size = (tag[6] & 127) << 21 | (tag[7] & 127) << 14
+                        | (tag[8] & 127) << 7 | (tag[9] & 127);
+                input.skipNBytes(size);
+            } else {
+                input.reset();
+            }
             return input.readNBytes(HEADER_SIZE);
         } catch (IOException ignored) {
             return new byte[0];
@@ -87,17 +103,17 @@ public final class AudioFileInspector {
     }
 
     /** 解析 MP3 帧头码率并返回如 "320K" 的标签；非 Layer III 或解析不出时返回 "MP3" 或 null。 */
-    private String mp3BitrateLabel(byte[] header, int offset) {
-        if (!isMp3FrameHeader(header, offset) || offset + 3 >= header.length) {
+    private String mp3BitrateLabel(byte[] header) {
+        if (!isMp3FrameHeader(header) || header.length < 4) {
             return null;
         }
-        int second = header[offset + 1] & 0xff;
+        int second = header[1] & 0xff;
         // Layer III 的 layer 位组合是 01；其他 Layer 不做码率解析，仅展示 MP3。
         if (((second >> 1) & 0x03) != 0x01) {
             return "MP3";
         }
         int versionBits = (second >> 3) & 0x03;
-        int bitrateIndex = (header[offset + 2] >> 4) & 0x0f;
+        int bitrateIndex = (header[2] >> 4) & 0x0f;
         int[] table = versionBits == 0x03 ? MP3_BITRATES_MPEG1 : MP3_BITRATES_MPEG2;
         int kbps = bitrateIndex < table.length ? table[bitrateIndex] : 0;
         return kbps > 0 ? kbps + "K" : "MP3";
@@ -129,36 +145,17 @@ public final class AudioFileInspector {
                 || message.contains("error_media_corrupted");
     }
 
-    /** 跳过 MP3 的 ID3 标签以定位实际音频帧。 */
-    private int skipId3Header(byte[] header) {
-        if (header.length < 10 || header[0] != 'I' || header[1] != 'D' || header[2] != '3') {
-            return 0;
-        }
-        int size =
-                (header[6] & 0x7f) << 21
-                        | (header[7] & 0x7f) << 14
-                        | (header[8] & 0x7f) << 7
-                        | (header[9] & 0x7f);
-        return Math.min(header.length - 1, 10 + size);
-    }
-
     /** 检查字节前缀是否符合对应音频帧头规则。 */
-    private boolean isMp3FrameHeader(byte[] header, int offset) {
-        if (offset + 1 >= header.length) {
-            return false;
-        }
-        int first = header[offset] & 0xff;
-        int second = header[offset + 1] & 0xff;
+    private boolean isMp3FrameHeader(byte[] header) {
+        int first = header[0] & 0xff;
+        int second = header[1] & 0xff;
         return first == 0xff && (second & 0xe0) == 0xe0 && (second & 0x06) != 0;
     }
 
     /** 检查字节前缀是否符合对应音频帧头规则。 */
-    private boolean isAdtsHeader(byte[] header, int offset) {
-        if (offset + 1 >= header.length) {
-            return false;
-        }
-        int first = header[offset] & 0xff;
-        int second = header[offset + 1] & 0xff;
+    private boolean isAdtsHeader(byte[] header) {
+        int first = header[0] & 0xff;
+        int second = header[1] & 0xff;
         return first == 0xff && (second & 0xf6) == 0xf0;
     }
 

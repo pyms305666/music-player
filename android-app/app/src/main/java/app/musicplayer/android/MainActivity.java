@@ -22,7 +22,6 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
-import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -71,6 +70,7 @@ import app.musicplayer.android.ui.AndroidLyricsPresenter;
 import app.musicplayer.android.ui.AndroidOnlineTasks;
 import app.musicplayer.android.ui.AndroidSpectrumWaveView;
 import app.musicplayer.android.ui.AndroidThemeControls;
+import app.musicplayer.android.ui.AudioFormatBadge;
 import app.musicplayer.android.ui.LocalTrackList;
 import app.musicplayer.android.ui.OnlineTrackAdapter;
 import app.musicplayer.android.ui.TrackAdapter;
@@ -95,7 +95,6 @@ import com.bumptech.glide.request.RequestListener;
 import com.bumptech.glide.request.target.Target;
 import com.google.android.material.bottomnavigation.BottomNavigationView;
 import com.google.android.material.button.MaterialButton;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.textfield.TextInputLayout;
 import com.google.common.util.concurrent.ListenableFuture;
 
@@ -106,7 +105,6 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Random;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicLong;
@@ -114,7 +112,6 @@ import java.util.concurrent.atomic.AtomicLong;
 /** Android 主页面与生命周期。绑定资源布局，连接播放服务，处理曲库列表、权限、在线操作及页面切换，委托歌词和下载保存组件。 */
 public final class MainActivity extends AppCompatActivity {
     private final Handler progressHandler = new Handler(Looper.getMainLooper());
-    private final Random random = new Random();
     private final List<TrackEntry> tracks = new ArrayList<>();
 
     private AndroidMusicDatabase database;
@@ -159,9 +156,8 @@ public final class MainActivity extends AppCompatActivity {
     private View playButtonGlow;
     private AndroidThemeControls.DynamicSeekBarStyle seekBarStyle;
     private AndroidThemeControls.DynamicPlayButtonStyle playButtonStyle;
-    private AndroidThemeControls.DynamicGlassPanelStyle playerPanelGlass;
-    private AndroidThemeControls.DynamicGlassPanelStyle bottomNavGlass;
-    private AndroidThemeControls.DynamicGlassPanelStyle lyricsCardGlass;
+    // 封面切换时，主界面、音量浮层和排序菜单共用当前插值色，保持过渡同步。
+    private final List<AndroidThemeControls.DynamicGlassPanelStyle> glassPanels = new ArrayList<>();
     private @Nullable GradientDrawable artworkGlowDrawable;
     private MaterialButton importButton;
     private MaterialButton namedPlaylistsButton;
@@ -178,7 +174,9 @@ public final class MainActivity extends AppCompatActivity {
     private boolean isPlaybackActive;
     private boolean spectrumConsumerAcquired;
     private boolean spectrumLoopPosted;
-    private boolean currentTrackLossless;
+    private AudioFormatBadge currentBadge;
+    private int lyricDelayMillis;
+    private MotionMode motionMode;
     private int currentAmbientPrimary = DynamicThemeColors.DEFAULT_AMBIENT_RGB;
     private int currentAccentStart = DynamicThemeColors.DEFAULT_AMBIENT_RGB;
     private int currentAccentEnd = DynamicThemeColors.DEFAULT_ACCENT_GLOW_RGB;
@@ -202,7 +200,7 @@ public final class MainActivity extends AppCompatActivity {
     private ImageButton selectLyricsButton;
     private ImageButton refreshButton;
     private ObjectAnimator refreshSpin;
-    private int previewRequestId;
+    private int artworkRequestId;
     private int playbackRequestId;
     private Button removeButton;
     private BottomNavigationView bottomNavigation;
@@ -246,19 +244,28 @@ public final class MainActivity extends AppCompatActivity {
                                 this::loadArtwork,
                                 this::showStatus));
 
+        motionMode = MotionMode.load(this);
         bindViews();
         lyricsPresenter = new AndroidLyricsPresenter(lyricsText, lyricsScroll);
         lyricsPresenter.setAccentColor(currentAccentStart);
         lyricsPresenter.setOnLineClickListener(
                 millis -> {
                     if (player != null && player.getDuration() > 0) {
-                        player.seekTo(millis);
-                        lyricsPresenter.seek(millis);
+                        // 点击按同一校准值映射回音频位置。LRC 文件自身的偏移已由解析器处理。
+                        long position = Math.max(0L, Math.min(player.getDuration(), millis + lyricDelayMillis));
+                        player.seekTo(position);
+                        lyricsPresenter.seek(position - lyricDelayMillis);
                     }
                 });
         lyricsPresenter.show(currentLyrics);
         configureWindowInsets();
-        applyResponsiveArtworkSize();
+        // 使用扣除了系统栏、顶栏、控制面板与导航后的真实高度，适配三键导航和小屏设备。
+        findViewById(R.id.pageContainer).addOnLayoutChangeListener(
+                (view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+                    if (bottom - top != oldBottom - oldTop || right - left != oldRight - oldLeft) {
+                        applyResponsiveArtworkSize(right - left, bottom - top);
+                    }
+                });
         configureStorageAccess();
         configureLists();
         configureImport();
@@ -318,20 +325,14 @@ public final class MainActivity extends AppCompatActivity {
         playButtonStyle = new AndroidThemeControls.DynamicPlayButtonStyle(playButton, playButtonGlow);
         View playerPanel = findViewById(R.id.playerPanel);
         View lyricsIslandCard = findViewById(R.id.lyricsIslandCard);
-        if (playerPanel != null) {
-            playerPanelGlass =
-                    new AndroidThemeControls.DynamicGlassPanelStyle(playerPanel, 22f, 0.50f, 0.66f);
-        }
-        if (bottomNavigation != null) {
-            bottomNavGlass =
-                    new AndroidThemeControls.DynamicGlassPanelStyle(
-                            bottomNavigation, 20f, 0.54f, 0.70f);
-        }
-        if (lyricsIslandCard != null) {
-            lyricsCardGlass =
-                    new AndroidThemeControls.DynamicGlassPanelStyle(
-                            lyricsIslandCard, 18f, 0.32f, 0.44f);
-        }
+        View sortPanel = findViewById(R.id.sortPanel);
+        glassPanels.add(new AndroidThemeControls.DynamicGlassPanelStyle(playerPanel, 22f, 0.50f, 0.66f));
+        glassPanels.add(new AndroidThemeControls.DynamicGlassPanelStyle(bottomNavigation, 20f, 0.54f, 0.70f));
+        glassPanels.add(new AndroidThemeControls.DynamicGlassPanelStyle(lyricsIslandCard, 18f, 0.32f, 0.44f));
+        glassPanels.add(new AndroidThemeControls.DynamicGlassPanelStyle(volumeDrawer, 18f, 0.87f, 0.95f));
+        glassPanels.add(new AndroidThemeControls.DynamicGlassPanelStyle(sortPanel, 16f, 0.52f, 0.72f));
+        glassPanels.add(GlassDialogBuilder.styleDropdown(sortType, currentAmbientPrimary));
+        glassPanels.add(GlassDialogBuilder.styleDropdown(sortDirection, currentAmbientPrimary));
         if (ambientFluidView != null) {
             ambientFluidView.setOnThemeColorListener(this::applyDynamicThemeColors);
         }
@@ -373,14 +374,20 @@ public final class MainActivity extends AppCompatActivity {
         ViewCompat.requestApplyInsets(root);
     }
 
-    /** 根据窗口或设备的可用尺寸调整布局或封面大小。 */
-    private void applyResponsiveArtworkSize() {
+    /** 小屏优先给歌词保留阅读空间，同时为两枚歌词操作键留出横向余量。 */
+    private void applyResponsiveArtworkSize(int width, int height) {
         float density = getResources().getDisplayMetrics().density;
-        float widthDp = getResources().getDisplayMetrics().widthPixels / density;
-        float heightDp = getResources().getDisplayMetrics().heightPixels / density;
-        int artworkDp = Math.round(Math.max(132f, Math.min(168f, widthDp * 0.40f)));
-        if (heightDp < 740f) artworkDp = Math.min(artworkDp, 136);
-        if (heightDp < 680f) artworkDp = Math.min(artworkDp, 124);
+        float widthDp = width / density;
+        float heightDp = height / density;
+        boolean compact = heightDp < 380;
+        int preferred = Math.round(Math.min(168f, widthDp * 0.40f));
+        int artworkDp = Math.max(52, Math.min(preferred, Math.round(heightDp - 224f)));
+        spectrumWaveView.getLayoutParams().height = dp(compact ? 22 : 36);
+        spectrumWaveView.requestLayout();
+        lyricsText.setLineSpacing(dp(compact ? 4 : 10), 1f);
+        int padding = dp(compact ? 12 : 24);
+        lyricsText.setPadding(dp(8), padding, dp(8), padding);
+        lyricsScroll.setFadingEdgeLength(dp(compact ? 12 : 24));
         View artworkContainer = findViewById(R.id.artworkContainer);
         if (artworkContainer != null && artworkContainer.getLayoutParams() != null) {
             artworkContainer.getLayoutParams().width = dp(artworkDp);
@@ -407,7 +414,8 @@ public final class MainActivity extends AppCompatActivity {
                         entry -> {
                             updateRemoveButton();
                             playTrack(entry);
-                        });
+                        },
+                        this::showTrackActions);
         playlistView.setAdapter(trackAdapter);
         localTrackList =
                 new LocalTrackList(
@@ -432,8 +440,7 @@ public final class MainActivity extends AppCompatActivity {
                                 findViewById(R.id.onlineSearchButton),
                                 findViewById(R.id.downloadButton),
                                 onlineAdapter),
-                        this::showStatus,
-                        () -> previewRequestId++);
+                        this::showStatus);
 
         ArrayAdapter<PlaylistSort> sortAdapter =
                 new ArrayAdapter<>(this, R.layout.item_spinner, PlaylistSort.values());
@@ -462,6 +469,14 @@ public final class MainActivity extends AppCompatActivity {
 
     /** 连接按钮、输入和导航的用户操作。 */
     private void configureActions() {
+        findViewById(R.id.queueButton).setOnClickListener(v -> {
+            if (player == null || player.getMediaItemCount() == 0) {
+                showStatus("队列为空，点曲库歌曲播放，或长按添加");
+                return;
+            }
+            PlaybackQueueDialog.show(this, player, this::useOrderedQueue);
+        });
+        findViewById(R.id.moreButton).setOnClickListener(v -> showPlayerOptions());
         findViewById(R.id.namedPlaylistsButton)
                 .setOnClickListener(
                         view -> {
@@ -517,6 +532,123 @@ public final class MainActivity extends AppCompatActivity {
                                 getOnBackPressedDispatcher().onBackPressed();
                             }
                         });
+    }
+
+    /** 播放工具放在通用顶栏，窄屏也无需压缩歌词或底部播放控制区。 */
+    private void showPlayerOptions() {
+        new GlassDialogBuilder(this)
+                .setTitle("播放工具")
+                .setItems(new String[] {"曲目详情", "歌词校准", "音效", "定时关闭", "播放动效"},
+                        (dialog, which) -> {
+                            if (which < 2 && currentTrack == null) {
+                                showStatus("请先播放歌曲");
+                                return;
+                            }
+                            switch (which) {
+                                case 0 -> TrackDetails.show(this, currentTrack, playbackUri(currentTrack), libraryExecutor);
+                                case 1 -> showLyricCalibration();
+                                case 2 -> PlaybackTools.showEffects(this, player);
+                                case 3 -> PlaybackTools.showSleepTimer(this, player);
+                                case 4 -> showMotionSettings();
+                            }
+                        })
+                .show();
+    }
+
+    /** 只调整展示时钟，不改原文和缓存。每次点按立即试听，退出时已按歌曲保存。 */
+    private void showLyricCalibration() {
+        if (!currentLyrics.timed()) {
+            showStatus("当前没有可校准的同步歌词");
+            return;
+        }
+        TrackEntry target = currentTrack;
+        var choices = new String[] {"提前 0.5 秒", "提前 0.1 秒", "延后 0.1 秒", "延后 0.5 秒", "重置本曲"};
+        var steps = new int[] {-500, -100, 100, 500, 0};
+        var dialog = new GlassDialogBuilder(this)
+                .setTitle(calibrationTitle())
+                .setItems(choices, null)
+                .setPositiveButton("完成", null)
+                .show();
+        // 直接监听列表，连续微调时保持弹窗打开。
+        dialog.getListView().setOnItemClickListener((list, view, index, id) -> {
+            if (currentTrack != target) {
+                dialog.dismiss();
+                showStatus("歌曲已切换，请为当前曲目重新打开校准");
+                return;
+            }
+            lyricDelayMillis = steps[index] == 0 ? 0 : lyricDelayMillis + steps[index];
+            var edit = getSharedPreferences("lyric-delays", MODE_PRIVATE).edit();
+            if (lyricDelayMillis == 0) edit.remove(target.key());
+            else edit.putInt(target.key(), lyricDelayMillis);
+            edit.apply();
+            lyricsPresenter.seek(player.getCurrentPosition() - lyricDelayMillis);
+            dialog.setTitle(calibrationTitle());
+        });
+    }
+
+    private String calibrationTitle() {
+        return String.format(Locale.ROOT, "本曲歌词  %+.1f 秒", lyricDelayMillis / 1000.0);
+    }
+
+    /** 允许从曲库长按插播或追加，不替换正在播放的整个队列。 */
+    private void showTrackActions(TrackEntry entry) {
+        new GlassDialogBuilder(this)
+                .setTitle(entry.track().title())
+                .setItems(new String[] {"下一首播放（顺序）", "加入队尾", "曲目详情"}, (d, which) -> {
+                    if (which == 2) {
+                        TrackDetails.show(this, entry, playbackUri(entry), libraryExecutor);
+                        return;
+                    }
+                    if (player == null) {
+                        showStatus("播放服务连接中，请稍后重试");
+                        return;
+                    }
+                    if (which == 0) useOrderedQueue();
+                    int size = player.getMediaItemCount();
+                    int index = size == 0 || which == 1 ? size : player.getCurrentMediaItemIndex() + 1;
+                    player.addMediaItem(index, mediaItem(entry, -1));
+                    if (player.getPlaybackState() == Player.STATE_IDLE) player.prepare();
+                    if (size == 0 && which == 0) player.play();
+                    showStatus((which == 1 ? "已加入队尾" : size == 0 ? "正在播放" : "已设为下一首")
+                            + " · " + entry.track().title());
+                })
+                .show();
+    }
+
+    private void showMotionSettings() {
+        String[] choices = java.util.Arrays.stream(MotionMode.values())
+                .map(mode -> mode.label).toArray(String[]::new);
+        new GlassDialogBuilder(this)
+                .setTitle("播放动效")
+                .setSingleChoiceItems(choices, motionMode.ordinal(), (dialog, which) -> {
+                    motionMode = MotionMode.values()[which];
+                    motionMode.save(this);
+                    applyMotionSettings();
+                    dialog.dismiss();
+                })
+                .show();
+    }
+
+    /** 页面隐藏或静态模式都释放 PCM 消费者，后台服务无需继续为不可见频谱计算 FFT。 */
+    private void applyMotionSettings() {
+        boolean fluid = uiVisible && motionMode == MotionMode.FLUID;
+        boolean spectrum = uiVisible && motionMode != MotionMode.STATIC;
+        ambientFluidView.setActive(fluid);
+        if (fluid) startGlowPulse();
+        else if (glowPulse != null) {
+            glowPulse.cancel();
+            glowPulse = null;
+            glowPulsePhase = 0.5f;
+        }
+        if (spectrum != spectrumConsumerAcquired) {
+            if (spectrum) AudioSpectrumBus.acquireConsumer();
+            else AudioSpectrumBus.releaseConsumer();
+            spectrumConsumerAcquired = spectrum;
+        }
+        spectrumWaveView.setPowerSaving(motionMode == MotionMode.ECO);
+        spectrumWaveView.setVisibility(motionMode == MotionMode.STATIC ? View.GONE : View.VISIBLE);
+        if (!spectrum) spectrumWaveView.stop();
+        updatePlaybackVisualState(player != null && player.isPlaying());
     }
 
     /** 注册 Android 文档选择结果入口，交给批量导入器处理。 */
@@ -577,7 +709,11 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     /** 将持久化歌曲记录转换为 Media3 可播放条目。 */
-    private MediaItem mediaItem(TrackEntry entry) {
+    private MediaItem mediaItem(TrackEntry entry, int libraryIndex) {
+        // 仅完整曲库生成的队列跟随曲库排序。插播、移动、移除后，保留服务中的用户编辑。
+        Bundle extras = new Bundle();
+        extras.putInt("libraryIndex", libraryIndex);
+        extras.putInt("librarySize", tracks.size());
         return new MediaItem.Builder()
                 .setMediaId(entry.key())
                 .setUri(playbackUri(entry))
@@ -585,18 +721,28 @@ public final class MainActivity extends AppCompatActivity {
                         new MediaMetadata.Builder()
                                 .setTitle(entry.track().title())
                                 .setArtist(entry.track().artist())
+                                .setExtras(extras)
                                 .build())
                 .build();
     }
 
+    private List<MediaItem> libraryQueue() {
+        List<MediaItem> queue = new ArrayList<>(tracks.size());
+        for (int i = 0; i < tracks.size(); i++) queue.add(mediaItem(tracks.get(i), i));
+        return queue;
+    }
+
     /** 从服务的当前媒体条目恢复页面显示的歌曲。 */
     private void syncCurrentTrack() {
-        if (!uiVisible || player == null || player.getCurrentMediaItem() == null) return;
+        if (!uiVisible || player == null) return;
+        if (player.getCurrentMediaItem() == null) {
+            if (currentTrack != null) clearCurrentTrack();
+            return;
+        }
         String key = player.getCurrentMediaItem().mediaId;
         for (TrackEntry entry : tracks) {
             if (entry.key().equals(key)
                     && (currentTrack == null || !entry.key().equals(currentTrack.key()))) {
-                previewRequestId++;
                 playbackRequestId++;
                 currentTrack = entry;
                 displayTrack(entry);
@@ -613,7 +759,8 @@ public final class MainActivity extends AppCompatActivity {
                 || player.getCurrentMediaItem() == null) return;
         for (int i = 0; i < player.getMediaItemCount(); i++) {
             Bundle extras = player.getMediaItemAt(i).mediaMetadata.extras;
-            if (extras != null && extras.getBoolean("namedPlaylistQueue", false)) return;
+            if (extras == null || extras.getInt("libraryIndex", -1) != i
+                    || extras.getInt("librarySize", -1) != player.getMediaItemCount()) return;
         }
         boolean equal = player.getMediaItemCount() == tracks.size();
         for (int i = 0; equal && i < tracks.size(); i++)
@@ -629,7 +776,7 @@ public final class MainActivity extends AppCompatActivity {
         if (index >= 0) {
             long position = player.getCurrentPosition();
             boolean prepared = player.getPlaybackState() != Player.STATE_IDLE;
-            player.setMediaItems(tracks.stream().map(this::mediaItem).toList(), index, position);
+            player.setMediaItems(libraryQueue(), index, position);
             if (prepared) player.prepare();
         }
     }
@@ -695,7 +842,7 @@ public final class MainActivity extends AppCompatActivity {
                         if (duration > 0) {
                             long target = duration * seekBar.getProgress() / seekBar.getMax();
                             player.seekTo(target);
-                            lyricsPresenter.seek(target);
+                            lyricsPresenter.seek(target - lyricDelayMillis);
                         }
                         seeking = false;
                     }
@@ -886,65 +1033,36 @@ public final class MainActivity extends AppCompatActivity {
             showStatus("播放服务连接中，请稍后重试");
             return;
         }
-        previewRequestId++;
+        int index = indexOfTrack(entry);
+        if (index < 0) return;
         playbackRequestId++;
         currentTrack = entry;
-        int index = indexOfCurrent();
-        if (index < 0) return;
-        player.setMediaItems(tracks.stream().map(this::mediaItem).toList(), index, 0);
+        player.setMediaItems(libraryQueue(), index, 0);
         player.prepare();
         player.play();
         bottomNavigation.setSelectedItemId(R.id.nav_lyrics);
         displayTrack(entry);
     }
 
-    /** 更新当前播放音质角标（FLAC / MP3）。 */
-    private void updateCurrentTrackBadge(@Nullable String pathOrFileName) {
-        if (currentTrackBadge == null) return;
-        if (TextUtils.isEmpty(pathOrFileName)) {
-            currentTrackLossless = false;
-            currentTrackBadge.setVisibility(View.GONE);
-            return;
-        }
-        String lower = pathOrFileName.toLowerCase(Locale.ROOT);
-        if (lower.endsWith(".flac")
-                || lower.endsWith(".wav")
-                || lower.endsWith(".ape")
-                || lower.endsWith(".aiff")
-                || lower.endsWith(".aif")
-                || lower.endsWith(".alac")) {
-            currentTrackLossless = true;
-            currentTrackBadge.setText("FLAC");
-            applyLosslessBadgeTheme(currentAccentEnd);
-            currentTrackBadge.setVisibility(View.VISIBLE);
-        } else if (lower.endsWith(".mp3")
-                || lower.endsWith(".m4a")
-                || lower.endsWith(".aac")
-                || lower.endsWith(".ogg")) {
-            currentTrackLossless = false;
-            currentTrackBadge.setText("MP3");
-            currentTrackBadge.setBackgroundResource(R.drawable.badge_std_background);
-            currentTrackBadge.setTextColor(ContextCompat.getColor(this, R.color.badge_std_text));
-            currentTrackBadge.setVisibility(View.VISIBLE);
-        } else {
-            currentTrackLossless = false;
-            currentTrackBadge.setVisibility(View.GONE);
-        }
+    /** 队列被清空时同时清理歌词、封面与定位状态，曲库和持久化缓存不受影响。 */
+    private void clearCurrentTrack() {
+        currentTrack = null;
+        currentBadge = null;
+        lyricDelayMillis = 0;
+        trackAdapter.setPlayingTrackKey(null);
+        titleText.setText(R.string.no_track);
+        artistText.setText(R.string.select_track);
+        currentTrackBadge.setVisibility(View.GONE);
+        lyricsController.invalidate();
+        setRefreshLoading(false);
+        currentLyrics = Lyrics.empty("请从曲库或歌单选择歌曲");
+        renderLyrics();
+        showArtworkPlaceholder();
+        AudioSpectrumBus.clear();
+        progressBar.setProgress(0);
+        updatePlaybackVisualState(false);
+        showStatus("播放队列已清空");
     }
-
-    private void applyLosslessBadgeTheme(int accentEnd) {
-        if (!currentTrackLossless || currentTrackBadge == null) {
-            return;
-        }
-        float density = getResources().getDisplayMetrics().density;
-        GradientDrawable badgeBg = new GradientDrawable();
-        badgeBg.setShape(GradientDrawable.RECTANGLE);
-        badgeBg.setCornerRadius(4f * density);
-        badgeBg.setColor(DynamicThemeColors.withAlpha(accentEnd, 0.16f));
-        currentTrackBadge.setBackground(badgeBg);
-        currentTrackBadge.setTextColor(accentEnd);
-    }
-
     /** 更新当前歌曲名称、歌手及播放标记。 */
     private void displayTrack(TrackEntry entry) {
         AudioSpectrumBus.clear();
@@ -953,14 +1071,9 @@ public final class MainActivity extends AppCompatActivity {
         if (trackAdapter != null) {
             trackAdapter.setPlayingTrackKey(entry.key());
         }
-        String badgeSource = entry.fileName();
-        if (TextUtils.isEmpty(badgeSource) && entry.track() != null && entry.track().path() != null) {
-            badgeSource = entry.track().path().toString();
-        }
-        if (TextUtils.isEmpty(badgeSource)) {
-            badgeSource = entry.location();
-        }
-        updateCurrentTrackBadge(badgeSource);
+        currentBadge = AudioFormatBadge.of(entry);
+        currentBadge.bind(currentTrackBadge, currentAccentEnd);
+        lyricDelayMillis = getSharedPreferences("lyric-delays", MODE_PRIVATE).getInt(entry.key(), 0);
         loadEmbeddedArtwork(entry);
         loadLyrics(entry);
         showStatus("正在播放：" + entry.track().title());
@@ -991,7 +1104,9 @@ public final class MainActivity extends AppCompatActivity {
         }
         View view = LayoutInflater.from(this).inflate(R.layout.dialog_lyrics_picker, null);
         EditText queryInput = view.findViewById(R.id.lyricsPickerQuery);
-        Button searchBtn = view.findViewById(R.id.lyricsPickerSearchButton);
+        MaterialButton searchBtn = view.findViewById(R.id.lyricsPickerSearchButton);
+        int ink = DynamicThemeColors.contrastInk(currentAccentStart);
+        updatePrimaryMaterialButton(searchBtn, ColorStateList.valueOf(currentAccentStart), ink, ColorStateList.valueOf(ink));
         ProgressBar progressBar = view.findViewById(R.id.lyricsPickerProgress);
         TextView statusView = view.findViewById(R.id.lyricsPickerStatus);
         RecyclerView recyclerView = view.findViewById(R.id.lyricsPickerList);
@@ -999,7 +1114,7 @@ public final class MainActivity extends AppCompatActivity {
         queryInput.setText(JsonSupport.queryText(target.track()));
 
         AlertDialog dialog =
-                new MaterialAlertDialogBuilder(this)
+                new GlassDialogBuilder(this)
                         .setTitle(R.string.lyrics_picker_title)
                         .setView(view)
                         .setNegativeButton(R.string.cancel, null)
@@ -1008,7 +1123,8 @@ public final class MainActivity extends AppCompatActivity {
         LyricsCandidateAdapter adapter =
                 new LyricsCandidateAdapter(
                         candidate -> {
-                            lyricsController.applyCandidate(target, candidate);
+                            if (target == currentTrack) lyricsController.applyCandidate(target, candidate);
+                            else showStatus("已切换歌曲，请重新选择歌词");
                             dialog.dismiss();
                         });
         recyclerView.setAdapter(adapter);
@@ -1081,10 +1197,10 @@ public final class MainActivity extends AppCompatActivity {
         }
     }
 
-    /** FILE 类型的歌曲支持同目录同名 .lrc 旁车文件；MediaStore 歌曲跳过。 */
+    /** 仅在切歌或手选其他封面之前，允许嵌入封面更新播放页。 */
     private void loadEmbeddedArtwork(TrackEntry entry) {
-        int request = previewRequestId;
         showArtworkPlaceholder();
+        int request = artworkRequestId;
         CompletableFuture.supplyAsync(
                         () -> {
                             MediaMetadataRetriever retriever = new MediaMetadataRetriever();
@@ -1108,7 +1224,7 @@ public final class MainActivity extends AppCompatActivity {
                                 runOnUiThread(
                                         () -> {
                                             if (isDestroyed()
-                                                    || request != previewRequestId
+                                                    || request != artworkRequestId
                                                     || currentTrack == null
                                                     || !currentTrack.key().equals(entry.key()))
                                                 return;
@@ -1126,6 +1242,7 @@ public final class MainActivity extends AppCompatActivity {
             }
             resolvedSource = normalized;
         }
+        int requestId = ++artworkRequestId;
         Drawable existingDrawable = artworkView.getDrawable();
         boolean preserveExisting = resolvedSource instanceof String && existingDrawable != null;
         artworkView.setPadding(0, 0, 0, 0);
@@ -1176,9 +1293,10 @@ public final class MainActivity extends AppCompatActivity {
                                             runOnUiThread(
                                                     () -> {
                                                         if (!isDestroyed()
+                                                                && requestId == artworkRequestId
                                                                 && ambientFluidView != null) {
                                                             ambientFluidView.setPalette(
-                                                                    palette, true);
+                                                                    palette, motionMode == MotionMode.FLUID);
                                                         }
                                                     });
                                         });
@@ -1200,6 +1318,11 @@ public final class MainActivity extends AppCompatActivity {
         }
     }
 
+    /** 弹窗从当前显示的封面取色，切换歌曲过渡中也沿用屏幕正在显示的色调。 */
+    int ambientPrimary() {
+        return currentAmbientPrimary;
+    }
+
     /** 创建全页五色流体氛围光效（API 31+ 叠加实时高斯模糊）与初始流光。 */
     private void setupAmbientBlobs() {
         if (ambientBlobs == null) return;
@@ -1215,7 +1338,6 @@ public final class MainActivity extends AppCompatActivity {
                 new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT));
-        startGlowPulse();
     }
 
     /** 将五色流光当前插值色调同步到按钮、进度条、音量条、歌词、导航与列表行。 */
@@ -1225,14 +1347,8 @@ public final class MainActivity extends AppCompatActivity {
         this.currentAccentEnd = accentEnd;
 
         applyArtworkGlow(primaryRgb);
-        if (playerPanelGlass != null) {
-            playerPanelGlass.updateColors(primaryRgb, accentStart);
-        }
-        if (bottomNavGlass != null) {
-            bottomNavGlass.updateColors(primaryRgb, accentStart);
-        }
-        if (lyricsCardGlass != null) {
-            lyricsCardGlass.updateColors(primaryRgb, accentStart);
+        for (var panel : glassPanels) {
+            panel.updateColors(primaryRgb, accentStart);
         }
         if (seekBarStyle != null) {
             seekBarStyle.updateColors(accentStart, accentEnd);
@@ -1276,15 +1392,19 @@ public final class MainActivity extends AppCompatActivity {
             ImageViewCompat.setImageTintList(
                     onlineSearchButton, ColorStateList.valueOf(accentEnd));
         }
-        if (localSearchLayout != null) {
-            localSearchLayout.setBoxStrokeColor(accentStart);
-            localSearchLayout.setHintTextColor(accentTint);
+        // 保留 Material 输入框原生浮动提示与聚焦描边，用封面暗色替换固定的藏蓝底。
+        int field = DynamicThemeColors.glassTint(primaryRgb, 0.16f, 0.60f);
+        ColorStateList stroke = new ColorStateList(
+                new int[][] {{android.R.attr.state_focused}, {}}, new int[] {accentStart, 0x38FFFFFF});
+        localSearchLayout.setBoxBackgroundColor(field);
+        localSearchLayout.setBoxStrokeColorStateList(stroke);
+        localSearchLayout.setHintTextColor(accentTint);
+        onlineSearchLayout.setBoxBackgroundColor(field);
+        onlineSearchLayout.setBoxStrokeColorStateList(stroke);
+        onlineSearchLayout.setHintTextColor(accentTint);
+        if (currentBadge != null && currentBadge.accented()) {
+            currentBadge.bind(currentTrackBadge, accentEnd);
         }
-        if (onlineSearchLayout != null) {
-            onlineSearchLayout.setBoxStrokeColor(accentStart);
-            onlineSearchLayout.setHintTextColor(accentTint);
-        }
-        applyLosslessBadgeTheme(accentEnd);
         updatePlayModeTint();
         updateVolumeControlTints();
     }
@@ -1361,7 +1481,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void playArtworkRevealAnimation() {
-        if (artworkView == null) {
+        if (motionMode != MotionMode.FLUID) {
             return;
         }
         float targetScale = isPlaybackActive ? 1.03f : 0.96f;
@@ -1384,16 +1504,17 @@ public final class MainActivity extends AppCompatActivity {
         isPlaybackActive = playing;
         playButton.setImageResource(playing ? R.drawable.ic_pause : R.drawable.ic_play);
         playButton.setContentDescription(getString(playing ? R.string.pause : R.string.play));
+        boolean animate = playing && uiVisible && motionMode != MotionMode.STATIC;
         if (ambientFluidView != null) {
-            ambientFluidView.setPlaying(playing);
+            ambientFluidView.setPlaying(animate);
         }
         if (spectrumWaveView != null) {
-            spectrumWaveView.setPlaying(playing);
+            spectrumWaveView.setPlaying(animate);
         }
         if (trackAdapter != null) {
-            trackAdapter.setPlaying(playing);
+            trackAdapter.setPlaying(animate);
         }
-        if (artworkView != null) {
+        if (motionMode == MotionMode.FLUID && uiVisible) {
             float targetScale = playing ? 1.03f : 0.96f;
             artworkView
                     .animate()
@@ -1402,8 +1523,13 @@ public final class MainActivity extends AppCompatActivity {
                     .setDuration(300L)
                     .setInterpolator(easeOut)
                     .start();
+        } else {
+            artworkView.animate().cancel();
+            artworkView.setAlpha(1f);
+            artworkView.setScaleX(1f);
+            artworkView.setScaleY(1f);
         }
-        if (playing) {
+        if (animate) {
             startSpectrumLoop();
         } else {
             stopSpectrumLoop();
@@ -1423,12 +1549,13 @@ public final class MainActivity extends AppCompatActivity {
 
     /** 显示默认封面占位，并按 700ms 渐变回到默认幽蓝流光。 */
     private void showArtworkPlaceholder() {
+        artworkRequestId++;
         Glide.with(this).clear(artworkView);
         artworkView.setPadding(0, 0, 0, 0);
         ImageViewCompat.setImageTintList(artworkView, null);
         artworkView.setImageResource(R.drawable.vinyl_placeholder);
         if (ambientFluidView != null) {
-            ambientFluidView.setPalette(DynamicThemeColors.defaultPalette(), true);
+            ambientFluidView.setPalette(DynamicThemeColors.defaultPalette(), motionMode == MotionMode.FLUID);
         }
     }
 
@@ -1437,33 +1564,39 @@ public final class MainActivity extends AppCompatActivity {
         onlineTasks.search();
     }
 
-    /** 显示选中在线歌曲的歌词与封面，先使旧歌词请求失效。 */
+    /** 预览只写独立弹窗，播放页的歌词、封面与时间轴继续属于原来的歌曲。 */
     private void previewOnlineTrack(OnlineTrackInfo info) {
-        int request = ++previewRequestId;
-        lyricsController.invalidate();
-        setRefreshLoading(false);
-        titleText.setText(info.title());
-        artistText.setText(info.artist());
-        updateCurrentTrackBadge(null);
-        if (!TextUtils.isEmpty(info.artworkUrl())) loadArtwork(info.artworkUrl());
-        else showArtworkPlaceholder();
-        onlineService
-                .preview(info)
-                .result()
-                .whenComplete(
-                        (lookup, error) ->
-                                runOnUiThread(
-                                        () -> {
-                                            if (isDestroyed() || request != previewRequestId)
-                                                return;
-                                            currentLyrics =
-                                                    lookup == null || error != null
-                                                            ? Lyrics.empty("在线结果暂无歌词")
-                                                            : lookup.lyrics();
-                                            renderLyrics();
-                                        }));
+        View view = getLayoutInflater().inflate(R.layout.dialog_online_preview, null);
+        ImageView cover = view.findViewById(R.id.previewCover);
+        TextView lyrics = view.findViewById(R.id.previewLyrics);
+        ((TextView) view.findViewById(R.id.previewName)).setText(info.title());
+        ((TextView) view.findViewById(R.id.previewSubtitle)).setText(info.subtitle());
+        lyrics.setText("正在获取歌词…");
+        Glide.with(this).load(ArtworkUrlNormalizer.normalize(info.artworkUrl()))
+                .placeholder(R.drawable.vinyl_placeholder).into(cover);
+        var builder = new GlassDialogBuilder(this)
+                .setTitle("在线预览")
+                .setView(view)
+                .setNegativeButton("返回搜索", null);
+        if (currentTrack != null) {
+            builder.setPositiveButton("返回正在播放",
+                    (d, which) -> bottomNavigation.setSelectedItemId(R.id.nav_lyrics));
+        }
+        AlertDialog dialog = builder.show();
+        var request = onlineService.preview(info);
+        dialog.setOnDismissListener(d -> request.cancel());
+        request.result().whenCompleteAsync((lookup, error) -> {
+            if (isDestroyed() || !dialog.isShowing()) return;
+            if (error != null || lookup == null) {
+                lyrics.setText("在线结果暂无歌词");
+                return;
+            }
+            lyrics.setText(String.join("\n", lookup.lyrics().lines().stream()
+                    .map(app.musicplayer.model.LyricLine::text).toList()));
+            String url = ArtworkUrlNormalizer.normalize(lookup.artworkUrl());
+            if (url != null) Glide.with(this).load(url).error(cover.getDrawable()).into(cover);
+        }, this::runOnUiThread);
     }
-
     /** 检查在线选择和存储权限，再开始下载选中歌曲。 */
     private void downloadSelectedOnlineTrack() {
         if (onlineTasks.cancelSelectedDownload()) return;
@@ -1527,7 +1660,7 @@ public final class MainActivity extends AppCompatActivity {
     @RequiresApi(Build.VERSION_CODES.R)
     private void requestAllFilesAccess(OnlineTrackInfo selected) {
         pendingStorageDownload = selected;
-        new MaterialAlertDialogBuilder(this)
+        new GlassDialogBuilder(this)
                 .setTitle(R.string.storage_permission_title)
                 .setMessage(R.string.storage_permission_message)
                 .setNegativeButton(
@@ -1599,7 +1732,7 @@ public final class MainActivity extends AppCompatActivity {
             showStatus("请先在歌单中选择歌曲");
             return;
         }
-        new MaterialAlertDialogBuilder(this)
+        new GlassDialogBuilder(this)
                 .setTitle(R.string.remove_confirm_title)
                 .setMessage(getString(R.string.remove_confirm_message, selected.track().title()))
                 .setNegativeButton(R.string.cancel, null)
@@ -1615,19 +1748,15 @@ public final class MainActivity extends AppCompatActivity {
             showStatus("请先在歌单中选择歌曲");
             return;
         }
-        if (currentTrack != null && currentTrack.key().equals(selected.key())) {
-            if (player != null) {
-                player.stop();
-                player.clearMediaItems();
+        // 删除本地文件时，独立队列中相同文件的重复行也应一并移除。
+        if (player != null) {
+            for (int i = player.getMediaItemCount() - 1; i >= 0; i--) {
+                if (player.getMediaItemAt(i).mediaId.equals(selected.key())) {
+                    PlaybackQueueDialog.remove(player, i);
+                }
             }
-            AudioSpectrumBus.clear();
-            currentTrack = null;
-            if (trackAdapter != null) {
-                trackAdapter.setPlayingTrackKey(null);
-            }
-            updateCurrentTrackBadge(null);
-            updatePlaybackVisualState(false);
         }
+        getSharedPreferences("lyric-delays", MODE_PRIVATE).edit().remove(selected.key()).apply();
         CompletableFuture.supplyAsync(
                         () -> {
                             database.removeTrack(selected);
@@ -1676,17 +1805,26 @@ public final class MainActivity extends AppCompatActivity {
             playTrack(tracks.get(0));
             return;
         }
-        previewRequestId++;
         playbackRequestId++;
         if (direction > 0) player.seekToNextMediaItem();
         else player.seekToPreviousMediaItem();
         player.play();
     }
 
-    /** 取得当前歌曲在播放队列中的位置，必要时使用有效选择作为起点。 */
-    private int indexOfCurrent() {
+    /** 插播要遵循屏幕上的顺序，随机和单曲循环都会改变实际下一首。 */
+    private void useOrderedQueue() {
+        if (playMode == PlayMode.ORDER) return;
+        playMode = PlayMode.ORDER;
+        player.setShuffleModeEnabled(false);
+        player.setRepeatMode(Player.REPEAT_MODE_ALL);
+        updatePlayModeUi();
+        showStatus("已切换为顺序循环");
+    }
+
+    /** 用稳定路径查找当前曲库位置，兼容差分刷新保留的旧行对象。 */
+    private int indexOfTrack(TrackEntry entry) {
         for (int index = 0; index < tracks.size(); index++) {
-            if (tracks.get(index).key().equals(currentTrack.key())) return index;
+            if (tracks.get(index).key().equals(entry.key())) return index;
         }
         return -1;
     }
@@ -1746,7 +1884,7 @@ public final class MainActivity extends AppCompatActivity {
                     long position = Math.max(0, player == null ? 0 : player.getCurrentPosition());
                     if (!seeking && duration > 0)
                         progressBar.setProgress((int) (position * progressBar.getMax() / duration));
-                    currentTimeText.setText(formatTime(position));
+                    if (!seeking) currentTimeText.setText(formatTime(position));
                     durationText.setText(formatTime(duration));
                     updateLyricPosition(position);
                     progressHandler.postDelayed(this, 180);
@@ -1782,7 +1920,7 @@ public final class MainActivity extends AppCompatActivity {
                             && mags != null) {
                         spectrumWaveView.updateSpectrum(mags, AudioSpectrumAnalyzer.THRESHOLD_DB);
                     }
-                    progressHandler.postDelayed(this, 33);
+                    progressHandler.postDelayed(this, motionMode == MotionMode.ECO ? 66 : 33);
                 }
             };
 
@@ -1803,7 +1941,7 @@ public final class MainActivity extends AppCompatActivity {
         if (lyricsPage.getVisibility() != View.VISIBLE
                 || currentLyrics == null
                 || !currentLyrics.timed()) return;
-        lyricsPresenter.update(positionMillis);
+        lyricsPresenter.update(positionMillis - lyricDelayMillis);
     }
 
     /** 将当前歌词模型交给界面，并重新建立时间轴或文本布局。 */
@@ -1862,18 +2000,9 @@ public final class MainActivity extends AppCompatActivity {
     protected void onStart() {
         super.onStart();
         uiVisible = true;
-        if (!spectrumConsumerAcquired) {
-            AudioSpectrumBus.acquireConsumer();
-            spectrumConsumerAcquired = true;
-        }
-        if (ambientFluidView != null) {
-            ambientFluidView.setActive(true);
-        }
+        applyMotionSettings();
         PlaylistRuntime.get(this).workspace.downloads.listenPublished(playlistDownloadListener);
         syncCurrentTrack();
-        if (player != null) {
-            updatePlaybackVisualState(player.isPlaying());
-        }
         progressHandler.removeCallbacks(progressUpdater);
         progressHandler.post(progressUpdater);
     }
@@ -1882,14 +2011,7 @@ public final class MainActivity extends AppCompatActivity {
     @Override
     protected void onStop() {
         uiVisible = false;
-        stopSpectrumLoop();
-        if (ambientFluidView != null) {
-            ambientFluidView.setActive(false);
-        }
-        if (spectrumConsumerAcquired) {
-            AudioSpectrumBus.releaseConsumer();
-            spectrumConsumerAcquired = false;
-        }
+        applyMotionSettings();
         PlaylistRuntime.get(this).workspace.downloads.unlistenPublished(playlistDownloadListener);
         progressHandler.removeCallbacks(progressUpdater);
         super.onStop();

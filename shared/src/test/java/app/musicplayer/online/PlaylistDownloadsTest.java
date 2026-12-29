@@ -20,6 +20,94 @@ import java.util.concurrent.atomic.AtomicInteger;
 class PlaylistDownloadsTest {
     @TempDir Path folder;
 
+    /** 读取期间积累的下载通知只补读一次，最终界面看到最新记录，关页后旧结果不再显示。 */
+    @Test
+    void downloadNotificationsShareOneFollowUpRefresh() throws Exception {
+        var store = new MemoryStore();
+        var p = playlist(1);
+        var song = p.entries().get(0);
+        store.savePlaylist(p);
+        var ui = new LinkedBlockingQueue<Runnable>();
+        var workspace = new PlaylistWorkspace(store, folder, (f, e, d) -> "", ui::add);
+        var displayed = new ArrayList<NamedPlaylist.State>();
+        var refresh =
+                workspace.new ListRefresh(
+                        (values, error) -> displayed.add(values.get(0).entries().get(0).state()));
+        try {
+            refresh.start();
+            refresh.reload();
+            // 暂不投递已读快照，让所有通知都落在第一次读取和界面交付之间。
+            Runnable first = ui.poll(5, TimeUnit.SECONDS);
+            assertNotNull(first);
+            // 用真实的暂停、恢复通知交替触发刷新。最后一次通知前已发布文件。
+            store.updatePlaylistEntry(p.id(), song.status(NamedPlaylist.State.DOWNLOADING, ""));
+            for (int i = 0; i < 150; i++) {
+                workspace.downloads.pause(p.id());
+                ui.remove().run();
+                if (i == 149) store.updatePlaylistEntry(p.id(), song.local("done.mp3"));
+                workspace.downloads.resume(p.id());
+                ui.remove().run();
+            }
+            first.run();
+            ui.poll(5, TimeUnit.SECONDS).run();
+            assertEquals(List.of(NamedPlaylist.State.MISSING, NamedPlaylist.State.READY), displayed);
+            assertEquals(2, store.reads);
+
+            refresh.reload();
+            refresh.stop();
+            ui.poll(5, TimeUnit.SECONDS).run();
+            assertEquals(2, displayed.size());
+        } finally {
+            workspace.shutdown().get(10, TimeUnit.SECONDS);
+        }
+    }
+
+    /** QQ 返回两个不同 songid、都缺少 songmid 时，必须独立搜索和下载。 */
+    @Test
+    void missingPrimaryIdsDoNotShareDownloads() throws Exception {
+        var blue =
+                PlaylistImportService.qqSong(
+                        PlaylistImportService.object(
+                                "{\"songname\":\"蓝\",\"singer\":[{\"name\":\"甲\"}],\"songid\":12}"));
+        var green =
+                PlaylistImportService.qqSong(
+                        PlaylistImportService.object(
+                                "{\"songname\":\"绿\",\"singer\":[{\"name\":\"乙\"}],\"songid\":34}"));
+        var p = playlist(2).withEntries(List.of(blue, green));
+        var store = new MemoryStore();
+        store.savePlaylist(p);
+        var service =
+                new OnlineMusicSearchService(
+                        new MusicCrawler(List.of(), 100),
+                        System::nanoTime,
+                        (track, dir, cancel, progress) -> {
+                            Files.createDirectories(dir);
+                            return Files.write(dir.resolve(track.title() + ".mp3"), new byte[] {1});
+                        });
+        var downloads =
+                new PlaylistDownloads(
+                        store,
+                        folder,
+                        (file, e, dest) -> file.getFileName().toString(),
+                        Runnable::run,
+                        service,
+                        (entry, token) -> {
+                            var t = entry.track();
+                            return List.of(
+                                    new OnlineTrackInfo(
+                                            "酷我音乐", t.title(), t.artist(), "", "", t.secondaryId(), ""));
+                        });
+        try {
+            downloads.start(p, ids(p));
+            await(() -> !downloads.active(p.id()));
+            var rows = store.findPlaylist(p.id()).orElseThrow().entries();
+            assertEquals("蓝.mp3", rows.get(0).location());
+            assertEquals("绿.mp3", rows.get(1).location());
+        } finally {
+            downloads.shutdown().get(10, TimeUnit.SECONDS);
+        }
+    }
+
     /** 提交时读取最新歌单目录，后续修改不能改变运行中和排队任务的暂存或发布目标。 */
     @Test
     void queuedSongsKeepDirectoryCapturedAtSubmission() throws Exception {
@@ -607,9 +695,11 @@ class PlaylistDownloadsTest {
     static final class MemoryStore implements PlaylistStore {
         private final Map<String, NamedPlaylist> values = new LinkedHashMap<>();
         boolean rejectSave;
+        int reads;
 
         /** 从本平台数据库读取对应歌单、歌曲或歌词缓存。 */
         public synchronized List<NamedPlaylist> loadPlaylists() {
+            reads++;
             return List.copyOf(values.values());
         }
 

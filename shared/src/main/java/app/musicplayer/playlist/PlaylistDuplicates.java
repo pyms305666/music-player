@@ -20,6 +20,7 @@ public final class PlaylistDuplicates {
 
     /** 从歌单条目生成可参与重复检查的本地关联信息。 */
     public static List<Local> associations(NamedPlaylist.Entry entry) {
+        if (entry.location().isBlank()) return List.of();
         var original = entry.track();
         var actual = entry.downloadTrack();
         List<Local> result = new ArrayList<>();
@@ -56,7 +57,8 @@ public final class PlaylistDuplicates {
         List<Match> result = new ArrayList<>();
         for (var entry : entries) {
             var target = entry.userSelectedVersion() ? entry.downloadTrack() : entry.track();
-            var exact = bySource.get(target.identity());
+            // 缺主 ID 时只允许按歌名和歌手提示用户核对，不能默认复用同一来源的其他文件。
+            var exact = target.hasPrimaryId() ? bySource.get(target.identity()) : null;
             var similar = byMetadata.get(key(target.title(), target.artist()));
             if (exact != null) result.add(new Match(entry, unique(exact), true));
             else if (similar != null) result.add(new Match(entry, unique(similar), false));

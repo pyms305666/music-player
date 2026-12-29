@@ -10,6 +10,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 
 import app.musicplayer.android.data.TrackEntry;
+import app.musicplayer.android.ui.AudioFormatBadge;
 import app.musicplayer.android.ui.TrackAdapter;
 import app.musicplayer.android.ui.TrackRow;
 import app.musicplayer.model.Track;
@@ -48,6 +49,18 @@ public class TrackAdapterTest {
                 View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY));
         view.layout(0, 0, 1080, 1000);
+    }
+
+    /** 文件名只表示已知格式，不能把 M4A 当作 MP3 或把 WAV 当作 FLAC。 */
+    @Test
+    public void badgeKeepsContainerNameAcrossFormats() {
+        for (String name : List.of("WAV", "M4A", "OGG", "APE", "FLAC", "MP3", "AAC")) {
+            var entry = new TrackEntry(
+                    new Track(Paths.get("/fixture/song." + name.toLowerCase(java.util.Locale.ROOT))), 1);
+            assertEquals(name, AudioFormatBadge.of(entry).label());
+        }
+        assertEquals("", AudioFormatBadge.of(new TrackEntry(
+                new Track(Paths.get("/fixture/unknown.data")), 1)).label());
     }
 
     /** 验证前方行变化后的差异更新保留可见行及滚动偏移。 */

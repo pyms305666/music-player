@@ -59,6 +59,8 @@ public final class PlaylistPane extends VBox {
             Consumer<String> filterAction,
             Runnable sortAction,
             Consumer<Track> playAction,
+            Consumer<Track> insertNext,
+            Consumer<Track> details,
             Runnable removeAction,
             boolean desktopMode) {
         super(10);
@@ -187,7 +189,9 @@ public final class PlaylistPane extends VBox {
                                 private final HBox row =
                                         new HBox(10, playingEqualizer, text, formatBadge);
                                 private final MenuItem removeItem = new MenuItem("从曲库移除");
-                                private final ContextMenu contextMenu = new ContextMenu(removeItem);
+                                private final MenuItem nextItem = new MenuItem("下一首播放");
+                                private final MenuItem detailItem = new MenuItem("歌曲详情");
+                                private final ContextMenu contextMenu = new ContextMenu(nextItem, detailItem, removeItem);
 
                                 {
                                     equalizers.add(playingEqualizer);
@@ -210,6 +214,8 @@ public final class PlaylistPane extends VBox {
                                                         slide.setInterpolator(Interpolator.EASE_OUT);
                                                         slide.play();
                                                     });
+                                    nextItem.setOnAction(event -> insertNext.accept(getItem()));
+                                    detailItem.setOnAction(event -> details.accept(getItem()));
                                     removeItem.setOnAction(
                                             event -> {
                                                 if (getItem() != null) {

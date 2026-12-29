@@ -6,6 +6,7 @@ import javafx.scene.image.PixelWriter;
 import javafx.scene.image.WritableImage;
 import javafx.scene.paint.Color;
 
+import app.musicplayer.util.AudioSpectrumAnalyzer;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -135,13 +136,13 @@ class DominantColorExtractorTest {
         for (int i = 0; i < loud.length; i++) {
             loud[i] = -15f;
         }
-        double risen = DominantColorExtractor.smoothEnergy(0.0, loud, -65f);
+        double risen = AudioSpectrumAnalyzer.smoothEnergy(0.0, loud, -65f);
         assertTrue(risen > 0.25 && risen < 1.0, "Expected fast upward response, got: " + risen);
 
-        double decayed = DominantColorExtractor.smoothEnergy(risen, null, -65f);
+        double decayed = AudioSpectrumAnalyzer.smoothEnergy(risen, null, -65f);
         assertTrue(decayed < risen && decayed > 0.0);
 
-        double floor = DominantColorExtractor.smoothEnergy(0.005, null, -65f);
+        double floor = AudioSpectrumAnalyzer.smoothEnergy(0.005, null, -65f);
         assertEquals(0.0, floor);
     }
 }

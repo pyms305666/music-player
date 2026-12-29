@@ -80,12 +80,28 @@ class PlaylistDuplicatesTest {
         assertNull(restored.prepareDownload().downloadTrack());
     }
 
-    /** 验证手选版本只检查和复用所选录音。 */
+    /** 缺主 ID 的条目之间不互认，元数据一致仍可提示人工核对。 */
+    @Test
+    void missingPrimaryIdDoesNotConfirmUnrelatedSongs() {
+        var local = entry("", "蓝", "甲").local("blue.mp3");
+        var matcher = new PlaylistDuplicates(PlaylistDuplicates.associations(local));
+        assertTrue(matcher.match(List.of(entry("", "绿", "乙"))).isEmpty());
+        var match = matcher.match(List.of(entry("", "蓝", "甲"))).get(0);
+        assertFalse(match.confirmed());
+        assertEquals("blue.mp3", match.candidates().get(0).location());
+    }
+
+    /** 已有原版时，手选新版本先解除旧关联。在确认复用之前，旧路径不能成为新版本的证明。 */
     @Test
     void manualVersionChecksAndReusesOnlyTheChosenRecording() {
-        var original = entry("1", "歌曲", "歌手");
+        var original = entry("1", "歌曲", "歌手").local("original.mp3");
         var chosen = new OnlineTrackInfo("酷我音乐", "歌曲 (Live)", "歌手", "", "", "live", "");
         var requested = original.selectVersion(chosen);
+        assertEquals(NamedPlaylist.State.MISSING, requested.state());
+        assertEquals("", requested.location());
+        assertTrue(PlaylistDuplicates.associations(requested).isEmpty());
+        assertEquals("original.mp3", original.location());
+        assertEquals(NamedPlaylist.State.READY, original.state());
         var originalOnly =
                 new PlaylistDuplicates(
                         List.of(

@@ -4,6 +4,13 @@
 .playlist-root {
     -app-accent: #4FA5FF;
     -app-accent-glow: #2CE6E6;
+    -glass-highlight: rgba(79,165,255,0.14);
+    -glass-frost: rgba(40,68,90,0.74);
+    -glass-shade: rgba(19,31,43,0.87);
+    -glass-rim: rgba(186,223,255,0.46);
+    -glass-selected: rgba(85,175,255,0.30);
+    -glass-ink: #C6EBFF;
+    -glass-action: #2864A6;
     -glass-bar-top: rgba(22, 32, 47, 0.56);
     -glass-bar-bottom: rgba(14, 20, 30, 0.48);
     -glass-panel-top: rgba(20, 29, 43, 0.54);
@@ -17,7 +24,7 @@
     -fx-text-fill: #F4F7FB;
 }
 .playlist-root .muted-label {
-    -fx-text-fill: #9AA8BA;
+    -fx-text-fill: rgba(232,242,252,0.80);
     -fx-font-size: 12px;
 }
 .playlist-root .playlist-heading {
@@ -43,7 +50,7 @@
 .playlist-root .text-field {
     -fx-padding: 9px 11px;
     -fx-prompt-text-fill: #8F9CAE;
-    -fx-highlight-fill: rgba(79, 165, 255, 0.35);
+    -fx-highlight-fill: -glass-selected;
     -fx-highlight-text-fill: white;
 }
 .playlist-root .button:hover,
@@ -53,23 +60,6 @@
 }
 .playlist-root .text-field:focused {
     -fx-border-color: -app-accent;
-}
-.playlist-root .combo-box > .list-cell {
-    -fx-padding: 0;
-}
-.playlist-root .combo-box-popup .list-view {
-    -fx-background-color: rgba(16, 22, 33, 0.94);
-    -fx-control-inner-background: rgba(16, 22, 33, 0.94);
-    -fx-border-color: rgba(255, 255, 255, 0.16);
-}
-.playlist-root .combo-box-popup .list-cell {
-    -fx-background-color: transparent;
-    -fx-text-fill: #F4F7FB;
-    -fx-padding: 10px;
-}
-.playlist-root .combo-box-popup .list-cell:hover,
-.playlist-root .combo-box-popup .list-cell:filled:selected {
-    -fx-background-color: rgba(79, 165, 255, 0.24);
 }
 .playlist-root .playlist-entries {
     -fx-background-color:
@@ -82,7 +72,7 @@
     -fx-padding: 6px;
 }
 .playlist-root .playlist-entries .list-cell:filled:selected {
-    -fx-background-color: rgba(79, 165, 255, 0.22);
+    -fx-background-color: linear-gradient(to right, -glass-selected, -glass-highlight);
 }
 .playlist-root .check-box .box {
     -fx-background-color: rgba(255, 255, 255, 0.08);
@@ -123,10 +113,9 @@
     -fx-opacity: 1;
     -fx-background-color: rgba(255, 255, 255, 0.03);
     -fx-border-color: rgba(255, 255, 255, 0.06);
-    -fx-text-fill: #627184;
+    -fx-text-fill: rgba(219,232,245,0.50);
 }
 .playlist-dialog {
-    -fx-background-color: linear-gradient(to bottom right, -glass-panel-top, #0B0E14);
     -fx-padding: 16px;
 }
 .playlist-dialog > .header-panel,
@@ -142,14 +131,9 @@
     -fx-text-fill: #F4F7FB;
     -fx-font-size: 15px;
 }
-.playlist-dialog .button:default {
-    -fx-background-color: linear-gradient(to right, -app-accent, #2F7CDA);
-    -fx-border-color: -app-accent;
-    -fx-text-fill: white;
-}
 .lyrics-picker-provider {
-    -fx-background-color: rgba(79, 165, 255, 0.22);
-    -fx-text-fill: #88C4FF;
+    -fx-background-color: -glass-selected;
+    -fx-text-fill: -glass-ink;
     -fx-background-radius: 5px;
     -fx-padding: 2 6;
     -fx-font-size: 11px;
@@ -168,10 +152,96 @@
     -fx-font-size: 10px;
 }
 .lyrics-picker-cover-tag {
-    -fx-background-color: rgba(44, 230, 230, 0.16);
-    -fx-text-fill: #2CE6E6;
+    -fx-background-color: -glass-highlight;
+    -fx-text-fill: -glass-ink;
 }
 .lyrics-picker-preview {
     -fx-text-fill: #A8B5C6;
     -fx-font-size: 12px;
+}
+
+/* 独立窗口没有主窗的流光层，先铺封面色和柔光，再叠加主界面的磨砂层。 */
+.playlist-dialog,
+.lyrics-picker-root,
+.mini-player {
+    -fx-base: #1b283e;
+    -fx-accent: -app-accent;
+    -fx-control-inner-background: transparent;
+    -fx-control-inner-background-alt: transparent;
+    -fx-background-color:
+        #0C141F,
+        linear-gradient(to bottom right, -glass-frost, -glass-shade),
+        radial-gradient(center 12% 0%, radius 70%, -glass-highlight, transparent),
+        radial-gradient(center 98% 90%, radius 64%, -glass-highlight, transparent),
+        linear-gradient(to bottom, rgba(255,255,255,0.065), transparent 32%);
+    -fx-font-family: "Segoe UI Variable", "Microsoft YaHei UI", sans-serif;
+}
+.playlist-dialog .list-view,
+.playback-tools .glass-card {
+    -fx-background-color: linear-gradient(to bottom, -glass-panel-top, -glass-panel-bottom),
+        linear-gradient(to bottom, rgba(255,255,255,0.075), transparent 40%);
+    -fx-background-radius: 14;
+    -fx-border-radius: 14;
+    -fx-border-color: rgba(255,255,255,0.22) rgba(255,255,255,0.12) rgba(255,255,255,0.075) rgba(255,255,255,0.12);
+    -fx-padding: 6;
+}
+.playback-tools .glass-card { -fx-padding: 16 14; }
+.playlist-dialog .list-view .list-cell {
+    -fx-background-color: transparent;
+    -fx-text-fill: #F4F7FB;
+    -fx-background-radius: 9;
+    -fx-border-radius: 9;
+    -fx-border-width: 1;
+    -fx-border-color: transparent;
+    -fx-padding: 9 12;
+}
+.playlist-dialog .list-view .list-cell:filled:hover {
+    -fx-background-color: rgba(255,255,255,0.09);
+}
+.playlist-dialog .list-view .list-cell:filled:selected {
+    -fx-background-color: linear-gradient(to right, -glass-selected, -glass-highlight);
+    -fx-border-color: -glass-rim;
+}
+.playback-tools .list-cell:filled:playing {
+    -fx-text-fill: -glass-ink;
+    -fx-font-weight: bold;
+}
+.playlist-dialog .button, .playback-tools .button {
+    -fx-cursor: hand;
+    -fx-padding: 8 14;
+}
+.playlist-root .button.glass-action, .playlist-root .button:default {
+    -fx-background-color: linear-gradient(to right, derive(-glass-action, 20%), -glass-action),
+        linear-gradient(to bottom, rgba(255,255,255,0.09), transparent);
+    -fx-border-color: -glass-rim;
+    -fx-text-fill: white;
+}
+.playlist-root .button.glass-action:hover, .playlist-root .button:default:hover {
+    -fx-background-color: derive(-glass-action, 26%);
+    -fx-border-color: -glass-ink;
+}
+.playlist-root .button:focused, .playlist-root .combo-box:focused {
+    -fx-border-color: -glass-rim;
+}
+.playlist-root .combo-box > .list-cell {
+    -fx-background-color: transparent;
+    -fx-text-fill: #F4F7FB;
+    -fx-padding: 0 6;
+}
+.playlist-root .combo-box > .arrow-button > .arrow { -fx-background-color: -glass-ink; }
+.playback-tools .slider .thumb {
+    -fx-background-color: -glass-rim, linear-gradient(to bottom, -glass-ink, -app-accent);
+    -fx-background-insets: -1, 0;
+    -fx-effect: dropshadow(gaussian, -glass-selected, 8, 0.12, 0, 1);
+}
+.playback-tools .slider .track {
+    -fx-background-color: rgba(255,255,255,0.20);
+    -fx-background-insets: 0;
+    -fx-background-radius: 6;
+}
+.playback-tools .separator .line { -fx-border-color: rgba(255,255,255,0.14) transparent transparent transparent; }
+.mini-player .mini-caption {
+    -fx-font-size: 15px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #F5FAFF;
 }

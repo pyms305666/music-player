@@ -56,6 +56,7 @@ public final class AndroidSpectrumWaveView extends View {
     private int accentEnd = DynamicThemeColors.DEFAULT_ACCENT_GLOW_RGB;
     private boolean auraShaderDirty = true;
     private boolean playing;
+    private boolean powerSaving;
     private boolean frameLoopPosted;
     private long lastFrameNanos;
     private double adaptivePeak = 0.45;
@@ -269,10 +270,16 @@ public final class AndroidSpectrumWaveView extends View {
         adaptivePeak = 0.45;
     }
 
+    /** 节能时降低绘制频率，物理衰减仍以实际帧间隔计算。 */
+    public void setPowerSaving(boolean powerSaving) {
+        this.powerSaving = powerSaving;
+    }
+
     private void scheduleNextFrame() {
         if (!frameLoopPosted && isAttachedToWindow() && getVisibility() == VISIBLE) {
             frameLoopPosted = true;
-            postOnAnimation(frameTick);
+            if (powerSaving) postOnAnimationDelayed(frameTick, 25L);
+            else postOnAnimation(frameTick);
         }
     }
 

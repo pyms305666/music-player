@@ -40,7 +40,7 @@ public final class PlaylistWindow {
     private final Label emptyDetail = new Label();
     private final Map<String, Button> controls = new HashMap<>();
     private final Set<String> selected = new HashSet<>();
-    private final Consumer<String> downloadListener = id -> reload();
+    private final PlaylistWorkspace.ListRefresh listRefresh;
     private NamedPlaylist current;
     private Stage importPreview;
     private StackPane importPreviewRoot;
@@ -52,7 +52,7 @@ public final class PlaylistWindow {
     private Color currentGlow = Color.web("#2CE6E6");
     private boolean refreshing;
     private boolean resolving;
-    private long request, importRequest;
+    private long importRequest;
     private final Supplier<String> defaultDirectory;
 
     /** 初始化本类型的状态和依赖；生命周期与资源归属见类型说明。 */
@@ -73,6 +73,7 @@ public final class PlaylistWindow {
             Supplier<String> defaultDirectory,
             BiConsumer<List<String>, Boolean> play) {
         this.workspace = workspace;
+        listRefresh = workspace.new ListRefresh(this::showPlaylists);
         this.files = files;
         this.defaultDirectory = defaultDirectory;
         this.play = play;
@@ -179,7 +180,7 @@ public final class PlaylistWindow {
         showEntries();
         window.setOnShown(
                 e -> {
-                    workspace.downloads.listen(downloadListener);
+                    listRefresh.start();
                     workspace
                             .refreshFiles(files)
                             .whenComplete(
@@ -188,16 +189,15 @@ public final class PlaylistWindow {
                                                     () -> {
                                                         if (!window.isShowing()) return;
                                                         if (error != null) fail(error);
-                                                        else reload();
+                                                        else listRefresh.reload();
                                                     }));
                 });
         window.setOnHidden(
                 e -> {
-                    request++;
+                    listRefresh.stop();
                     importRequest++;
                     resolving = false;
                     operationStatus.setText("");
-                    workspace.downloads.unlisten(downloadListener);
                     if (importPreview != null) importPreview.close();
                 });
     }
@@ -242,7 +242,7 @@ public final class PlaylistWindow {
         currentPrimary = primary == null ? DominantColorExtractor.DEFAULT_AMBIENT_COLOR : primary;
         currentAccent = accent == null ? DominantColorExtractor.DEFAULT_AMBIENT_COLOR : accent;
         currentGlow = glow == null ? Color.web("#2CE6E6") : glow;
-        String style = buildAmbientStyle(currentPrimary, currentAccent, currentGlow);
+        String style = DesktopGlass.style(currentPrimary, currentAccent, currentGlow);
         Background backdrop = buildAmbientBackdrop(currentPrimary, currentGlow);
         windowRoot.setStyle(style);
         ambientBackdrop.setBackground(backdrop);
@@ -252,31 +252,6 @@ public final class PlaylistWindow {
         if (importPreviewBackdrop != null) {
             importPreviewBackdrop.setBackground(backdrop);
         }
-    }
-
-    /** 生成歌单窗口及子对话框共享的环境微染 CSS 变量。 */
-    static String buildAmbientStyle(Color primary, Color accent, Color glow) {
-        Color base = primary == null ? DominantColorExtractor.DEFAULT_AMBIENT_COLOR : primary;
-        Color a = accent == null ? DominantColorExtractor.DEFAULT_AMBIENT_COLOR : accent;
-        Color g = glow == null ? Color.web("#2CE6E6") : glow;
-        double hue = base.getHue();
-        double sat =
-                base.getSaturation() < 0.05
-                        ? 0.28
-                        : Math.max(0.28, Math.min(0.62, base.getSaturation()));
-        Color barTop = Color.hsb(hue, sat * 0.52, 0.20);
-        Color barBottom = Color.hsb(hue, sat * 0.46, 0.13);
-        Color panelTop = Color.hsb(hue, sat * 0.48, 0.18);
-        Color panelBottom = Color.hsb(hue, sat * 0.42, 0.11);
-        return String.format(
-                Locale.ROOT,
-                "-app-accent: %s; -app-accent-glow: %s; -glass-bar-top: %s; -glass-bar-bottom: %s; -glass-panel-top: %s; -glass-panel-bottom: %s;",
-                toHex(a),
-                toHex(g),
-                toRgba(barTop, 0.56),
-                toRgba(barBottom, 0.48),
-                toRgba(panelTop, 0.54),
-                toRgba(panelBottom, 0.64));
     }
 
     private static Background buildAmbientBackdrop(Color primary, Color glow) {
@@ -314,27 +289,6 @@ public final class PlaylistWindow {
         return new Background(base, upperLeft, lowerRight);
     }
 
-    private static String toHex(Color color) {
-        Color c = color == null ? DominantColorExtractor.DEFAULT_AMBIENT_COLOR : color;
-        return String.format(
-                Locale.ROOT,
-                "#%02X%02X%02X",
-                (int) Math.round(c.getRed() * 255),
-                (int) Math.round(c.getGreen() * 255),
-                (int) Math.round(c.getBlue() * 255));
-    }
-
-    private static String toRgba(Color color, double alpha) {
-        Color c = color == null ? DominantColorExtractor.DEFAULT_AMBIENT_COLOR : color;
-        return String.format(
-                Locale.ROOT,
-                "rgba(%d, %d, %d, %.3f)",
-                (int) Math.round(c.getRed() * 255),
-                (int) Math.round(c.getGreen() * 255),
-                (int) Math.round(c.getBlue() * 255),
-                Math.max(0.0, Math.min(1.0, alpha)));
-    }
-
     /** 将歌单窗口所需的样式或主题应用到界面。 */
     private void theme(Dialog<?> dialog) {
         dialog.initModality(Modality.WINDOW_MODAL);
@@ -342,7 +296,7 @@ public final class PlaylistWindow {
                 .getStyleClass()
                 .addAll("desktop-root", "playlist-root", "playlist-dialog");
         dialog.getDialogPane()
-                .setStyle(buildAmbientStyle(currentPrimary, currentAccent, currentGlow));
+                .setStyle(DesktopGlass.style(currentPrimary, currentAccent, currentGlow));
         styles(dialog.getDialogPane().getStylesheets());
     }
 
@@ -388,44 +342,29 @@ public final class PlaylistWindow {
         };
     }
 
-    /** 重新读取已保存的歌单并显示当前条目。 */
-    private void reload() {
-        long version = ++request;
-        workspace
-                .list()
-                .whenComplete(
-                        (values, error) ->
-                                Platform.runLater(
-                                        () -> {
-                                            if (version != request || !window.isShowing()) return;
-                                            if (error != null) {
-                                                fail(error);
-                                                return;
-                                            }
-                                            String id = current == null ? "" : current.id();
-                                            refreshing = true;
-                                            playlists.getItems().setAll(values);
-                                            current =
-                                                    values.stream()
-                                                            .filter(p -> p.id().equals(id))
-                                                            .findFirst()
-                                                            .orElse(
-                                                                    values.isEmpty()
-                                                                            ? null
-                                                                            : values.get(0));
-                                            selected.retainAll(
-                                                    current == null
-                                                            ? Set.of()
-                                                            : current.entries().stream()
-                                                                    .map(NamedPlaylist.Entry::id)
-                                                                    .collect(
-                                                                            java.util.stream
-                                                                                    .Collectors
-                                                                                    .toSet()));
-                                            playlists.setValue(current);
-                                            refreshing = false;
-                                            showEntries();
-                                        }));
+    /** 共享刷新器已在 JavaFX 线程合并下载通知。按歌单和条目 ID 恢复仍然有效的选择。 */
+    private void showPlaylists(List<NamedPlaylist> values, Throwable error) {
+        if (error != null) {
+            fail(error);
+            return;
+        }
+        String id = current == null ? "" : current.id();
+        refreshing = true;
+        playlists.getItems().setAll(values);
+        current =
+                values.stream()
+                        .filter(p -> p.id().equals(id))
+                        .findFirst()
+                        .orElse(values.isEmpty() ? null : values.get(0));
+        selected.retainAll(
+                current == null
+                        ? Set.of()
+                        : current.entries().stream()
+                                .map(NamedPlaylist.Entry::id)
+                                .collect(java.util.stream.Collectors.toSet()));
+        playlists.setValue(current);
+        refreshing = false;
+        showEntries();
     }
 
     /** 展示窗口或当前歌单条目，并保留有效选择状态。 */
@@ -678,7 +617,7 @@ public final class PlaylistWindow {
         importPreviewBackdrop.setMouseTransparent(true);
         importPreviewBackdrop.setBackground(buildAmbientBackdrop(currentPrimary, currentGlow));
         importPreviewRoot = new StackPane(importPreviewBackdrop, root);
-        importPreviewRoot.setStyle(buildAmbientStyle(currentPrimary, currentAccent, currentGlow));
+        importPreviewRoot.setStyle(DesktopGlass.style(currentPrimary, currentAccent, currentGlow));
         stage.setScene(scene(importPreviewRoot, 740, 680));
         stage.setMinWidth(620);
         stage.setMinHeight(560);
@@ -886,7 +825,7 @@ public final class PlaylistWindow {
                                                                                 }
                                                                                 current = saved;
                                                                                 selected.clear();
-                                                                                reload();
+                                                                                listRefresh.reload();
                                                                                 if (download)
                                                                                     workspace
                                                                                             .work(
@@ -1072,7 +1011,7 @@ public final class PlaylistWindow {
                                                             fail(error);
                                                             return;
                                                         }
-                                                        reload();
+                                                        listRefresh.reload();
                                                         workspace
                                                                 .work(
                                                                         () -> {
@@ -1281,7 +1220,7 @@ public final class PlaylistWindow {
                         Platform.runLater(
                                 () -> {
                                     if (error != null) fail(error);
-                                    else reload();
+                                    else listRefresh.reload();
                                 }));
     }
 

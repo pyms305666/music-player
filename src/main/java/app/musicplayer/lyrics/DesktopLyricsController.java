@@ -107,6 +107,8 @@ public final class DesktopLyricsController implements AutoCloseable {
     public void invalidate() {
         generation++;
         cancelRetry();
+        // 旧查询的结果回调会被 active 丢弃，无法再帮当前页面收起等待指示器。
+        if (!closed) callbacks.loading().accept(false);
     }
 
     /** 只取消重试计时，不关闭借用的歌词服务。 */

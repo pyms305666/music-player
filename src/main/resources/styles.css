@@ -203,75 +203,73 @@
     -fx-text-fill: #ffffff;
 }
 
-.combo-box-popup > .list-view {
-    -fx-background-color: #17202E;
-    -fx-control-inner-background: #17202E;
-    -fx-background-insets: 0;
-    -fx-border-insets: 0;
-    -fx-background-radius: 10px;
-    -fx-border-color: rgba(255, 255, 255, 0.14);
-    -fx-border-width: 1;
-    -fx-border-radius: 10px;
-    -fx-padding: 4;
-    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.55), 16, 0.25, 0, 6);
-}
-
-.combo-box-popup .list-view .list-cell {
-    -fx-background-color: transparent;
-    -fx-text-fill: #F4F7FB;
-    -fx-border-color: transparent;
-    -fx-border-width: 0;
-    -fx-background-radius: 7px;
-    -fx-border-radius: 7px;
-    -fx-padding: 8 12;
-}
-
-.combo-box-popup .list-view .list-cell:filled:hover {
-    -fx-background-color: #243144;
-    -fx-text-fill: #FFFFFF;
-}
-
-.combo-box-popup .list-view .list-cell:filled:selected,
-.combo-box-popup .list-view .list-cell:filled:selected:hover {
-    -fx-background-color: #233B59;
-    -fx-text-fill: #FFFFFF;
-}
-
-.combo-box-popup .list-view .list-cell:focused {
-    -fx-border-color: transparent;
-    -fx-border-width: 0;
-}
-
+/* PopupControl 与主场景分属两个窗口。首次显示前使用默认主题，打开时继承实时封面色。 */
+.combo-box-popup,
 .context-menu {
-    -fx-background-color: #17202E;
+    -glass-frost: rgba(40, 68, 90, 0.80);
+    -glass-shade: rgba(19, 31, 43, 0.92);
+    -glass-highlight: rgba(77, 164, 255, 0.14);
+    -glass-rim: rgba(186, 223, 255, 0.46);
+    -glass-selected: rgba(85, 175, 255, 0.30);
+    -glass-ink: #C6EBFF;
+}
+.combo-box-popup > .list-view,
+.desktop-root .combo-box-popup > .list-view,
+.playlist-root .combo-box-popup > .list-view,
+.context-menu {
+    -fx-background-color:
+        linear-gradient(to bottom right, -glass-frost, -glass-shade),
+        radial-gradient(center 15% 0%, radius 88%, -glass-highlight 0%, transparent 100%),
+        linear-gradient(to bottom, rgba(255,255,255,0.105), transparent 26%);
+    -fx-control-inner-background: transparent;
+    -fx-control-inner-background-alt: transparent;
     -fx-background-insets: 0;
     -fx-border-insets: 0;
-    -fx-background-radius: 10px;
-    -fx-border-color: rgba(255, 255, 255, 0.14);
     -fx-border-width: 1;
-    -fx-border-radius: 10px;
-    -fx-padding: 4;
-    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.55), 16, 0.25, 0, 6);
+    -fx-border-color: -glass-rim rgba(255,255,255,0.19) rgba(255,255,255,0.12) rgba(255,255,255,0.22);
+    -fx-border-radius: 14;
+    -fx-background-radius: 14;
+    -fx-padding: 5;
+    -fx-effect: dropshadow(gaussian, rgba(4,10,18,0.34), 15, 0.12, 0, 5);
+    -fx-font-family: "Segoe UI Variable", "Microsoft YaHei UI", sans-serif;
+    -fx-font-size: 13px;
+    -fx-font-weight: normal;
 }
-
-.menu-item {
+.context-menu .menu-item,
+.combo-box-popup > .list-view .list-cell:filled {
     -fx-background-color: transparent;
-    -fx-background-radius: 7px;
-    -fx-padding: 7 12;
+    -fx-text-fill: #F6FAFF;
+    -fx-border-color: transparent;
+    -fx-border-width: 1;
+    -fx-background-radius: 9;
+    -fx-border-radius: 9;
+    -fx-padding: 8 12;
+    -fx-cursor: hand;
 }
-
-.menu-item .label {
-    -fx-text-fill: #F4F7FB;
+.context-menu .menu-item .label {
+    -fx-text-fill: #F6FAFF;
+    -fx-font-weight: normal;
 }
-
-.menu-item:focused,
-.menu-item:hover {
-    -fx-background-color: #243144;
+.context-menu .menu-item:focused,
+.context-menu .menu-item:hover,
+.combo-box-popup > .list-view .list-cell:filled:hover {
+    -fx-background-color: rgba(255,255,255,0.115);
+    -fx-border-color: rgba(255,255,255,0.14);
+    -fx-text-fill: white;
 }
-
-.menu-item:focused .label,
-.menu-item:hover .label {
-    -fx-text-fill: #FFFFFF;
+.combo-box-popup > .list-view .list-cell:filled:selected,
+.combo-box-popup > .list-view .list-cell:filled:selected:hover,
+.context-menu .radio-menu-item:checked {
+    -fx-background-color: linear-gradient(to right, -glass-selected, -glass-highlight);
+    -fx-border-color: -glass-rim;
+    -fx-text-fill: white;
+}
+.context-menu .radio-menu-item:checked .radio,
+.context-menu .menu .arrow {
+    -fx-background-color: -glass-ink;
+}
+.context-menu .menu-item:disabled .label {
+    -fx-text-fill: rgba(245,250,255,0.78);
 }
 
 .lyrics-view {

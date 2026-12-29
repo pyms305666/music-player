@@ -23,26 +23,53 @@
             android:layout_width="match_parent"
             android:layout_height="48dp"
             android:gravity="center_vertical"
-            android:orientation="vertical"
-            android:paddingHorizontal="16dp">
+            android:orientation="horizontal"
+            android:paddingStart="16dp"
+            android:paddingEnd="8dp">
 
-            <TextView
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:gravity="center_vertical"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif-medium"
+                    android:text="@string/app_name"
+                    android:textColor="@color/text_primary"
+                    android:textSize="18sp" />
+
+                <TextView
+                    android:id="@+id/statusText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="@string/status_ready"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/queueButton"
+                style="@style/Widget.MaterialComponents.Button.TextButton"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:fontFamily="sans-serif-medium"
-                android:text="@string/app_name"
-                android:textColor="@color/text_primary"
-                android:textSize="18sp" />
+                android:layout_height="48dp"
+                android:minWidth="56dp"
+                android:text="队列"
+                android:textColor="@color/text_primary" />
 
-            <TextView
-                android:id="@+id/statusText"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:text="@string/status_ready"
-                android:textColor="@color/text_secondary"
-                android:textSize="11sp" />
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/moreButton"
+                style="@style/Widget.MaterialComponents.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="48dp"
+                android:minWidth="56dp"
+                android:text="更多"
+                android:textColor="@color/text_primary" />
         </LinearLayout>
 
         <FrameLayout
@@ -65,11 +92,11 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:hint="@string/search_local"
-                    app:boxBackgroundColor="@color/surface"
-                    app:boxCornerRadiusBottomEnd="8dp"
-                    app:boxCornerRadiusBottomStart="8dp"
-                    app:boxCornerRadiusTopEnd="8dp"
-                    app:boxCornerRadiusTopStart="8dp"
+                    app:boxBackgroundColor="@color/surface_glass"
+                    app:boxCornerRadiusBottomEnd="16dp"
+                    app:boxCornerRadiusBottomStart="16dp"
+                    app:boxCornerRadiusTopEnd="16dp"
+                    app:boxCornerRadiusTopStart="16dp"
                     app:boxStrokeColor="@color/accent">
 
                     <com.google.android.material.textfield.TextInputEditText
@@ -83,10 +110,10 @@
                 </com.google.android.material.textfield.TextInputLayout>
 
                 <LinearLayout
+                    android:id="@+id/sortPanel"
                     android:layout_width="match_parent"
                     android:layout_height="48dp"
                     android:layout_marginTop="8dp"
-                    android:background="@drawable/field_background"
                     android:orientation="horizontal">
 
                     <Spinner
@@ -94,20 +121,20 @@
                         android:layout_width="0dp"
                         android:layout_height="match_parent"
                         android:layout_weight="1"
-                        android:popupBackground="@color/surface_elevated" />
+                        android:spinnerMode="dropdown" />
 
                     <View
                         android:layout_width="1dp"
                         android:layout_height="24dp"
                         android:layout_gravity="center_vertical"
-                        android:background="@color/divider" />
+                        android:background="#36FFFFFF" />
 
                     <Spinner
                         android:id="@+id/sortDirection"
                         android:layout_width="0dp"
                         android:layout_height="match_parent"
                         android:layout_weight="1"
-                        android:popupBackground="@color/surface_elevated" />
+                        android:spinnerMode="dropdown" />
                 </LinearLayout>
 
                 <androidx.recyclerview.widget.RecyclerView
@@ -119,12 +146,6 @@
                     android:clipToPadding="false"
                     android:paddingBottom="8dp" />
 
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/namedPlaylistsButton"
-                    android:layout_width="match_parent"
-                    android:layout_height="48dp"
-                    android:text="我的歌单 / 导入歌单" />
-
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="56dp"
@@ -132,10 +153,22 @@
                     android:orientation="horizontal">
 
                     <com.google.android.material.button.MaterialButton
+                        android:id="@+id/namedPlaylistsButton"
+                        android:layout_width="0dp"
+                        android:layout_height="48dp"
+                        android:layout_marginEnd="8dp"
+                        android:layout_weight="1.1"
+                        android:contentDescription="我的歌单和导入歌单"
+                        android:paddingHorizontal="4dp"
+                        android:text="我的歌单"
+                        app:cornerRadius="8dp" />
+
+                    <com.google.android.material.button.MaterialButton
                         android:id="@+id/importButton"
                         android:layout_width="0dp"
                         android:layout_height="48dp"
                         android:layout_weight="1"
+                        android:paddingHorizontal="4dp"
                         android:text="@string/import_audio"
                         android:textColor="@color/text_on_accent"
                         app:backgroundTint="@color/accent"
@@ -151,6 +184,7 @@
                         android:layout_height="48dp"
                         android:layout_marginStart="8dp"
                         android:layout_weight="1"
+                        android:paddingHorizontal="4dp"
                         android:enabled="false"
                         android:text="@string/remove_track"
                         android:textColor="@color/text_primary"
@@ -343,11 +377,11 @@
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
                         android:hint="@string/search_online"
-                        app:boxBackgroundColor="@color/surface"
-                        app:boxCornerRadiusBottomEnd="8dp"
-                        app:boxCornerRadiusBottomStart="8dp"
-                        app:boxCornerRadiusTopEnd="8dp"
-                        app:boxCornerRadiusTopStart="8dp"
+                        app:boxBackgroundColor="@color/surface_glass"
+                        app:boxCornerRadiusBottomEnd="16dp"
+                        app:boxCornerRadiusBottomStart="16dp"
+                        app:boxCornerRadiusTopEnd="16dp"
+                        app:boxCornerRadiusTopStart="16dp"
                         app:boxStrokeColor="@color/accent">
 
                         <com.google.android.material.textfield.TextInputEditText

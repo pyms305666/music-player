@@ -218,16 +218,13 @@ public final class PlaylistDownloads implements AutoCloseable {
                         && !occupied.contains(key(playlist.id(), entry.id()))) {
                     var waiting = entry.prepareDownload().status(WAITING, "");
                     waitingItems.put(entry.id(), waiting);
-                    // Preserve repeated playlist rows, while downloading a new recording once.
-                    String group =
-                            entry.state() == REDOWNLOAD
-                                    ? entry.id()
-                                    : entry.track().identity()
-                                            + "|"
-                                            + (!entry.userSelectedVersion()
-                                                            || entry.downloadTrack() == null
-                                                    ? ""
-                                                    : entry.downloadTrack().identity());
+                    // 保留每个歌单行。缺少平台主 ID 或选择了保留两份时，按行独立下载；
+                    // 其他重复行只有原曲和手选版本都一致，才能共用一次传输。
+                    String group = entry.id();
+                    if (entry.state() != REDOWNLOAD && entry.track().hasPrimaryId()) {
+                        var selected = waiting.downloadTrack();
+                        group = entry.track().identity() + "|" + (selected == null ? "" : selected.identity());
+                    }
                     groups.computeIfAbsent(group, k -> new ArrayList<>()).add(waiting);
                 }
             if (!waitingItems.isEmpty()) {

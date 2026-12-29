@@ -22,7 +22,6 @@ import app.musicplayer.util.DynamicThemeColors;
 
 import java.util.Collections;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.WeakHashMap;
@@ -31,6 +30,7 @@ import java.util.function.Consumer;
 /** Android 本地歌曲 RecyclerView 适配器。基于 TrackRow 差异刷新，支持当前播放行渐变底、音浪律动与封面同色主题高亮。 */
 public final class TrackAdapter extends ListAdapter<TrackRow, TrackAdapter.Holder> {
     private final Consumer<TrackEntry> onClick;
+    private final Consumer<TrackEntry> onLongClick;
     private final Set<Holder> activeHolders = Collections.newSetFromMap(new WeakHashMap<>());
     private String selectedKey;
     private String playingKey;
@@ -58,10 +58,14 @@ public final class TrackAdapter extends ListAdapter<TrackRow, TrackAdapter.Holde
 
     /** 初始化本类型的状态和依赖；生命周期与资源归属见类型说明。 */
     public TrackAdapter(Consumer<TrackEntry> onClick) {
-        super(DIFF);
-        this.onClick = onClick;
+        this(onClick, null);
     }
 
+    public TrackAdapter(Consumer<TrackEntry> onClick, @Nullable Consumer<TrackEntry> onLongClick) {
+        super(DIFF);
+        this.onClick = onClick;
+        this.onLongClick = onLongClick;
+    }
     /** 提交后台工作并返回结果句柄，完成或失败由句柄通知调用者。 */
     public void submit(List<TrackRow> values, Runnable committed) {
         submitList(values, committed);
@@ -138,22 +142,17 @@ public final class TrackAdapter extends ListAdapter<TrackRow, TrackAdapter.Holde
         holder.subtitle.setText(
                 context.getString(R.string.track_subtitle, row.artist(), row.fileName()));
 
-        String fileName = row.fileName();
-        String lower = fileName != null ? fileName.toLowerCase(Locale.ROOT) : "";
-        holder.lossless =
-                lower.endsWith(".flac")
-                        || lower.endsWith(".wav")
-                        || lower.endsWith(".ape")
-                        || lower.endsWith(".aiff")
-                        || lower.endsWith(".aif")
-                        || lower.endsWith(".alac");
-        holder.standard =
-                !holder.lossless
-                        && (lower.endsWith(".mp3")
-                                || lower.endsWith(".m4a")
-                                || lower.endsWith(".aac")
-                                || lower.endsWith(".ogg"));
-
+        holder.badge = AudioFormatBadge.of(row.entry());
+        // 长按只打开曲目操作，不触发单击播放，也不会替换用户编辑过的播放队列。
+        if (onLongClick != null) {
+            holder.itemView.setOnLongClickListener(
+                    view -> {
+                        int index = holder.getBindingAdapterPosition();
+                        if (index == RecyclerView.NO_POSITION) return false;
+                        onLongClick.accept(getItem(index).entry());
+                        return true;
+                    });
+        }
         applyRowTheme(holder);
 
         holder.itemView.setOnClickListener(
@@ -191,24 +190,7 @@ public final class TrackAdapter extends ListAdapter<TrackRow, TrackAdapter.Holde
         boolean isPlayingRow = Objects.equals(row.key(), playingKey);
         boolean isSelected = Objects.equals(row.key(), selectedKey);
 
-        if (holder.lossless) {
-            holder.itemBadge.setText("FLAC");
-            GradientDrawable badgeBg = new GradientDrawable();
-            badgeBg.setShape(GradientDrawable.RECTANGLE);
-            badgeBg.setCornerRadius(4f * density);
-            badgeBg.setColor(DynamicThemeColors.withAlpha(accentEnd, 0.16f));
-            holder.itemBadge.setBackground(badgeBg);
-            holder.itemBadge.setTextColor(accentEnd);
-            holder.itemBadge.setVisibility(View.VISIBLE);
-        } else if (holder.standard) {
-            holder.itemBadge.setText("MP3");
-            holder.itemBadge.setBackgroundResource(R.drawable.badge_std_background);
-            holder.itemBadge.setTextColor(ContextCompat.getColor(context, R.color.badge_std_text));
-            holder.itemBadge.setVisibility(View.VISIBLE);
-        } else {
-            holder.itemBadge.setVisibility(View.GONE);
-        }
-
+        holder.badge.bind(holder.itemBadge, accentEnd);
         if (isPlayingRow) {
             GradientDrawable bg =
                     new GradientDrawable(
@@ -268,8 +250,7 @@ public final class TrackAdapter extends ListAdapter<TrackRow, TrackAdapter.Holde
         final TextView subtitle;
         final TextView itemBadge;
         TrackRow boundRow;
-        boolean lossless;
-        boolean standard;
+        AudioFormatBadge badge;
 
         /** 初始化本类型的状态和依赖；生命周期与资源归属见类型说明。 */
         Holder(View view) {

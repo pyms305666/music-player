@@ -24,6 +24,10 @@
     -glass-panel-top: rgba(20, 29, 43, 0.54);
     -glass-panel-bottom: rgba(12, 17, 26, 0.64);
     -glass-highlight: rgba(79, 165, 255, 0.14);
+    -glass-ink: #C6EBFF;
+    -glass-rim: rgba(186, 223, 255, 0.46);
+    -glass-selected: rgba(85, 175, 255, 0.30);
+    -glass-action: #2864A6;
 
     -fx-background-color: -app-background;
     -fx-font-family: "Segoe UI Variable", "Microsoft YaHei UI", sans-serif;
@@ -49,7 +53,7 @@
     -fx-background-color: linear-gradient(to bottom right, -app-accent, -app-accent-glow);
     -fx-background-radius: 8px;
     -fx-alignment: center;
-    -fx-effect: dropshadow(gaussian, rgba(79, 165, 255, 0.35), 8, 0.2, 0, 1);
+    -fx-effect: dropshadow(gaussian, -glass-selected, 8, 0.2, 0, 1);
 }
 
 .desktop-brand-badge .ui-icon {
@@ -117,8 +121,9 @@
 }
 
 .desktop-root .primary-button {
-    -fx-background-color: linear-gradient(to right, #4FA5FF, #2F7CDA);
-    -fx-border-color: #4FA5FF;
+    -fx-background-color: linear-gradient(to right, derive(-glass-action, 24%), -glass-action),
+        linear-gradient(to bottom, rgba(255,255,255,0.10), transparent 65%);
+    -fx-border-color: -glass-rim;
     -fx-border-radius: 8;
     -fx-background-radius: 8;
     -fx-text-fill: white;
@@ -126,9 +131,8 @@
 }
 
 .desktop-root .primary-button:hover {
-    -fx-background-color: linear-gradient(to right, #6AB5FF, #3E8DE5);
-    -fx-border-color: #6AB5FF;
-    -fx-effect: dropshadow(gaussian, rgba(79, 165, 255, 0.35), 8, 0.2, 0, 0);
+    -fx-background-color: linear-gradient(to right, derive(-glass-action, 34%), derive(-glass-action, 8%));
+    -fx-border-color: -glass-ink;
 }
 
 .desktop-root .primary-button > .label {
@@ -191,13 +195,13 @@
 
 .desktop-root .playlist-view .list-cell:filled:selected,
 .desktop-root .online-results-view .list-cell:filled:selected {
-    -fx-background-color: rgba(79, 165, 255, 0.2);
+    -fx-background-color: linear-gradient(to right, -glass-selected, -glass-highlight);
     -fx-border-color: transparent transparent transparent -app-accent;
     -fx-border-width: 0 0 0 3;
 }
 
 .desktop-root .playlist-view .list-cell.currently-playing {
-    -fx-background-color: linear-gradient(to right, rgba(79, 165, 255, 0.16), rgba(44, 230, 230, 0.06));
+    -fx-background-color: linear-gradient(to right, -glass-highlight, rgba(255,255,255,0.045));
 }
 
 .desktop-root .playlist-view .list-cell.currently-playing .playlist-track-title {
@@ -208,47 +212,6 @@
 .desktop-root .combo-box > .list-cell:filled:selected {
     -fx-background-color: transparent;
     -fx-border-color: transparent;
-}
-
-.desktop-root .combo-box-popup > .list-view {
-    -fx-background-color: rgba(16, 22, 33, 0.94);
-    -fx-control-inner-background: rgba(16, 22, 33, 0.94);
-    -fx-background-insets: 0;
-    -fx-border-insets: 0;
-    -fx-background-radius: 10px;
-    -fx-border-color: rgba(255, 255, 255, 0.16);
-    -fx-border-width: 1;
-    -fx-border-radius: 10px;
-    -fx-padding: 4;
-    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.55), 16, 0.25, 0, 6);
-}
-
-.desktop-root .combo-box-popup .list-view .list-cell {
-    -fx-background-color: transparent;
-    -fx-text-fill: -app-text;
-    -fx-border-color: transparent;
-    -fx-border-width: 0;
-    -fx-background-radius: 7px;
-    -fx-border-radius: 7px;
-    -fx-padding: 8 12;
-}
-
-.desktop-root .combo-box-popup .list-view .list-cell:filled:hover {
-    -fx-background-color: #243144;
-    -fx-text-fill: #FFFFFF;
-}
-
-.desktop-root .combo-box-popup .list-view .list-cell:filled:selected,
-.desktop-root .combo-box-popup .list-view .list-cell:filled:selected:hover {
-    -fx-background-color: #233B59;
-    -fx-text-fill: #FFFFFF;
-    -fx-border-color: transparent;
-    -fx-border-width: 0;
-}
-
-.desktop-root .combo-box-popup .list-view .list-cell:focused {
-    -fx-border-color: transparent;
-    -fx-border-width: 0;
 }
 
 .desktop-root .sort-direction-button {
@@ -356,7 +319,7 @@
     -fx-background-color: transparent;
     -fx-control-inner-background: transparent;
     -fx-border-color: transparent;
-    -fx-padding: 14 10 14 10;
+    -fx-padding: 4 8 8 8;
 }
 
 .desktop-root .lyrics-view .list-cell {
@@ -425,7 +388,7 @@
 }
 
 .desktop-root .toolbar-button-active {
-    -fx-background-color: rgba(44, 230, 230, 0.18);
+    -fx-background-color: -glass-highlight;
     -fx-border-color: -app-accent-glow;
     -fx-border-radius: 14px;
     -fx-text-fill: -app-accent-glow;
@@ -925,4 +888,31 @@
 .immersive-left-pane {
     -fx-alignment: center;
     -fx-padding: 12 8;
+}
+
+/* 预览只展示独立封面与静态歌词，底部控制栏始终显示本地歌曲。 */
+.desktop-root .online-preview .scroll-pane,
+.desktop-root .online-preview .viewport {
+    -fx-background-color: transparent;
+}
+.desktop-root .online-preview .scroll-pane {
+    -fx-background-color: linear-gradient(to bottom, -glass-panel-top, -glass-panel-bottom),
+        linear-gradient(to bottom, rgba(255,255,255,0.07), transparent 24%);
+    -fx-background-radius: 16;
+    -fx-border-radius: 16;
+    -fx-border-color: rgba(255,255,255,0.16);
+}
+.desktop-root .online-preview .scroll-pane .label {
+    -fx-font-size: 17px;
+    -fx-text-fill: -app-text;
+}
+
+.desktop-root .combo-box > .arrow-button > .arrow,
+.desktop-root .menu-button > .arrow-button > .arrow {
+    -fx-background-color: -glass-ink;
+}
+.desktop-root .menu-button:showing,
+.desktop-root .combo-box:showing {
+    -fx-background-color: -glass-selected, linear-gradient(to bottom, rgba(255,255,255,0.10), transparent);
+    -fx-border-color: -glass-rim;
 }

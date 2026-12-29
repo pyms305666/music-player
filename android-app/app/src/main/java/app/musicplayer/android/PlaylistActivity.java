@@ -19,7 +19,6 @@ import app.musicplayer.android.ui.AndroidThemeControls;
 import app.musicplayer.playlist.*;
 import app.musicplayer.util.DynamicThemeColors;
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
@@ -39,7 +38,7 @@ public final class PlaylistActivity extends AppCompatActivity {
     private List<NamedPlaylist> values = List.of();
     private final Set<String> selected = new HashSet<>();
     private boolean refreshing;
-    private long request, importRequest;
+    private long importRequest;
     private EditText previewDestination;
     private String directoryPlaylistId;
     private String destination = AndroidPlaylistFiles.DEFAULT;
@@ -63,7 +62,7 @@ public final class PlaylistActivity extends AppCompatActivity {
                             if (abort != null) abort.run();
                         }
                     });
-    private final Consumer<String> listener = id -> reload();
+    private PlaylistWorkspace.ListRefresh listRefresh;
     private final ActivityResultLauncher<Uri> directoryPicker =
             registerForActivityResult(
                     new ActivityResultContracts.OpenDocumentTree(),
@@ -101,6 +100,7 @@ public final class PlaylistActivity extends AppCompatActivity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         runtime = PlaylistRuntime.get(this);
+        listRefresh = runtime.workspace.new ListRefresh(this::showPlaylists);
         ambientPrimary =
                 getIntent()
                         .getIntExtra(EXTRA_AMBIENT_PRIMARY, DynamicThemeColors.DEFAULT_AMBIENT_RGB);
@@ -129,7 +129,8 @@ public final class PlaylistActivity extends AppCompatActivity {
                     return insets;
                 });
         root.addView(row(button("返回播放器", this::finish), button("导入歌单", this::importLink)));
-        playlists = new Spinner(this);
+        playlists = new Spinner(this, Spinner.MODE_DROPDOWN);
+        GlassDialogBuilder.styleDropdown(playlists, ambientPrimary);
         playlists.setId(R.id.namedPlaylistSelector);
         root.addView(playlists);
         playlists.setOnItemSelectedListener(
@@ -236,7 +237,7 @@ public final class PlaylistActivity extends AppCompatActivity {
     @Override
     protected void onStart() {
         super.onStart();
-        runtime.workspace.downloads.listen(listener);
+        listRefresh.start();
         runtime.workspace
                 .refreshFiles(runtime.files)
                 .whenComplete(
@@ -244,15 +245,14 @@ public final class PlaylistActivity extends AppCompatActivity {
                                 runOnUiThread(
                                         () -> {
                                             if (error != null) fail(error);
-                                            else reload();
+                                            else listRefresh.reload();
                                         }));
     }
 
     /** 页面离开可见状态时停止界面更新，后台播放继续由服务管理。 */
     @Override
     protected void onStop() {
-        request++;
-        runtime.workspace.downloads.unlisten(listener);
+        listRefresh.stop();
         super.onStop();
     }
 
@@ -267,41 +267,29 @@ public final class PlaylistActivity extends AppCompatActivity {
         super.onDestroy();
     }
 
-    /** 重新读取已保存的歌单并显示当前条目。 */
-    private void reload() {
-        long version = ++request;
-        runtime.workspace
-                .list()
-                .whenComplete(
-                        (loaded, error) ->
-                                runOnUiThread(
-                                        () -> {
-                                            if (version != request || isDestroyed()) return;
-                                            if (error != null) {
-                                                fail(error);
-                                                return;
-                                            }
-                                            String id = current == null ? "" : current.id();
-                                            values = loaded;
-                                            refreshing = true;
-                                            playlists.setAdapter(spinnerAdapter(values));
-                                            int index = 0;
-                                            for (int i = 0; i < values.size(); i++)
-                                                if (values.get(i).id().equals(id)) index = i;
-                                            current = values.isEmpty() ? null : values.get(index);
-                                            playlists.setSelection(index);
-                                            selected.retainAll(
-                                                    current == null
-                                                            ? Set.of()
-                                                            : current.entries().stream()
-                                                                    .map(NamedPlaylist.Entry::id)
-                                                                    .collect(
-                                                                            java.util.stream
-                                                                                    .Collectors
-                                                                                    .toSet()));
-                                            playlists.post(() -> refreshing = false);
-                                            showEntries();
-                                        }));
+    /** 共享刷新器已在主线程合并下载通知。按歌单和条目 ID 恢复仍然有效的选择。 */
+    private void showPlaylists(List<NamedPlaylist> loaded, Throwable error) {
+        if (error != null) {
+            fail(error);
+            return;
+        }
+        String id = current == null ? "" : current.id();
+        values = loaded;
+        refreshing = true;
+        playlists.setAdapter(spinnerAdapter(values));
+        int index = 0;
+        for (int i = 0; i < values.size(); i++)
+            if (values.get(i).id().equals(id)) index = i;
+        current = values.isEmpty() ? null : values.get(index);
+        playlists.setSelection(index);
+        selected.retainAll(
+                current == null
+                        ? Set.of()
+                        : current.entries().stream()
+                                .map(NamedPlaylist.Entry::id)
+                                .collect(java.util.stream.Collectors.toSet()));
+        playlists.post(() -> refreshing = false);
+        showEntries();
     }
 
     /** 展示窗口或当前歌单条目，并保留有效选择状态。 */
@@ -331,9 +319,9 @@ public final class PlaylistActivity extends AppCompatActivity {
         input.setHint("粘贴三家平台的歌单分享文字或链接");
         input.setMaxLines(5);
         var dialog =
-                new MaterialAlertDialogBuilder(this)
+                new GlassDialogBuilder(this)
                         .setTitle("导入歌单")
-                        .setView(input)
+                        .setView(dialogField(input))
                         .setNegativeButton("取消", null)
                         .setPositiveButton("读取歌单", null)
                         .create();
@@ -440,7 +428,7 @@ public final class PlaylistActivity extends AppCompatActivity {
         ScrollView previewScroll = new ScrollView(this);
         previewScroll.addView(content);
         var dialog =
-                new MaterialAlertDialogBuilder(this)
+                new GlassDialogBuilder(this)
                         .setTitle("导入预览")
                         .setView(previewScroll)
                         .setNegativeButton("取消", null)
@@ -522,6 +510,7 @@ public final class PlaylistActivity extends AppCompatActivity {
                                             Map<String, PlaylistDuplicates.Match> byId =
                                                     new HashMap<>();
                                             LinearLayout rows = column();
+                                            rows.setPadding(dp(20), dp(8), dp(20), dp(8));
                                             rows.addView(
                                                     button(
                                                             "全部重新下载",
@@ -551,7 +540,8 @@ public final class PlaylistActivity extends AppCompatActivity {
                                                                                         + directoryLabel(
                                                                                                 c
                                                                                                         .location())));
-                                                Spinner choice = new Spinner(this);
+                                                Spinner choice = new Spinner(this, Spinner.MODE_DROPDOWN);
+                                                GlassDialogBuilder.styleDropdown(choice, ambientPrimary);
                                                 choice.setAdapter(spinnerAdapter(options));
                                                 choice.setSelection(match.confirmed() ? 1 : 0);
                                                 rows.addView(choice);
@@ -561,7 +551,7 @@ public final class PlaylistActivity extends AppCompatActivity {
                                             ScrollView scroll = new ScrollView(this);
                                             scroll.addView(rows);
                                             var dialog =
-                                                    new MaterialAlertDialogBuilder(this)
+                                                    new GlassDialogBuilder(this)
                                                             .setTitle("发现重复歌曲")
                                                             .setView(scroll)
                                                             .setNegativeButton(
@@ -647,7 +637,7 @@ public final class PlaylistActivity extends AppCompatActivity {
                                                                                                             .sourceId()))
                                                             .findFirst();
                                             if (same.isPresent())
-                                                new MaterialAlertDialogBuilder(this)
+                                                new GlassDialogBuilder(this)
                                                         .setTitle("已导入过此歌单")
                                                         .setMessage("更新采用本次选择的歌曲和平台顺序，音频文件保留。")
                                                         .setPositiveButton(
@@ -683,7 +673,7 @@ public final class PlaylistActivity extends AppCompatActivity {
                                             }
                                             current = saved;
                                             selected.clear();
-                                            reload();
+                                            listRefresh.reload();
                                             if (download) start(saved, missingIds(saved));
                                         }));
     }
@@ -780,10 +770,10 @@ public final class PlaylistActivity extends AppCompatActivity {
                                                     "选择下载版本\n原歌单："
                                                             + entry.label()
                                                             + "\n请核对歌手、歌曲和版本后确认下载");
-                                            new MaterialAlertDialogBuilder(this)
+                                            new GlassDialogBuilder(this)
                                                     .setCustomTitle(header)
                                                     .setSingleChoiceItems(
-                                                            spinnerAdapter(Arrays.asList(labels)),
+                                                            labels,
                                                             0,
                                                             (dialog, index) -> chosen[0] = index)
                                                     .setNegativeButton("取消", null)
@@ -830,7 +820,7 @@ public final class PlaylistActivity extends AppCompatActivity {
                                                             fail(error);
                                                             return;
                                                         }
-                                                        reload();
+                                                        listRefresh.reload();
                                                         start(p, missingIds(result));
                                                     }));
                 },
@@ -865,9 +855,9 @@ public final class PlaylistActivity extends AppCompatActivity {
         String id = current.id();
         EditText name = input();
         name.setText(current.name());
-        new MaterialAlertDialogBuilder(this)
+        new GlassDialogBuilder(this)
                 .setTitle("歌单名称")
-                .setView(name)
+                .setView(dialogField(name))
                 .setNegativeButton("取消", null)
                 .setPositiveButton(
                         "保存",
@@ -890,7 +880,7 @@ public final class PlaylistActivity extends AppCompatActivity {
     private void directory() {
         if (current == null) return;
         String id = current.id();
-        new MaterialAlertDialogBuilder(this)
+        new GlassDialogBuilder(this)
                 .setTitle("下载目录")
                 .setItems(
                         new String[] {"默认音乐目录", "选择其他目录"},
@@ -917,7 +907,7 @@ public final class PlaylistActivity extends AppCompatActivity {
     private void delete() {
         if (current == null) return;
         String id = current.id();
-        new MaterialAlertDialogBuilder(this)
+        new GlassDialogBuilder(this)
                 .setTitle("删除歌单")
                 .setMessage("只删除歌单记录，保留所有音频文件。")
                 .setNegativeButton("取消", null)
@@ -1035,7 +1025,7 @@ public final class PlaylistActivity extends AppCompatActivity {
                         runOnUiThread(
                                 () -> {
                                     if (error != null) fail(error);
-                                    else reload();
+                                    else listRefresh.reload();
                                 }));
     }
 
@@ -1043,7 +1033,7 @@ public final class PlaylistActivity extends AppCompatActivity {
     private void fail(Throwable error) {
         if (isDestroyed()) return;
         while (error.getCause() != null) error = error.getCause();
-        new MaterialAlertDialogBuilder(this)
+        new GlassDialogBuilder(this)
                 .setTitle("操作失败")
                 .setMessage(Objects.toString(error.getMessage(), "请重试"))
                 .setPositiveButton("知道了", null)
@@ -1079,14 +1069,18 @@ public final class PlaylistActivity extends AppCompatActivity {
     private EditText input() {
         EditText view = new androidx.appcompat.widget.AppCompatEditText(this);
         view.setTextColor(getColor(R.color.text_primary));
-        view.setHintTextColor(getColor(R.color.text_secondary));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0x18FFFFFF);
-        bg.setStroke(dp(1), 0x24FFFFFF);
-        bg.setCornerRadius(dp(10));
-        view.setBackground(bg);
+        view.setHintTextColor(getColor(R.color.glass_secondary));
+        view.setBackgroundResource(R.drawable.field_background);
         view.setPadding(dp(12), dp(10), dp(12), dp(10));
         return view;
+    }
+
+    /** Material 自定义内容默认贴边，独立输入框要给玻璃描边留出与标题一致的空间。 */
+    private LinearLayout dialogField(EditText field) {
+        LinearLayout panel = column();
+        panel.setPadding(dp(20), dp(10), dp(20), dp(6));
+        panel.addView(field);
+        return panel;
     }
 
     /** 创建并配置当前界面使用的按钮、输入或选择控件。 */
@@ -1102,27 +1096,9 @@ public final class PlaylistActivity extends AppCompatActivity {
 
     /** 创建并配置当前界面使用的按钮、输入或选择控件。 */
     private <T> ArrayAdapter<T> spinnerAdapter(List<T> items) {
-        return new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, items) {
-            /** 把主题颜色应用到相应界面元素。 */
-            private View color(View view) {
-                if (view instanceof TextView text)
-                    text.setTextColor(getColor(R.color.text_primary));
-                view.setBackgroundColor(getColor(R.color.surface));
-                return view;
-            }
-
-            /** 创建或复用下拉选择器的当前项或展开项视图。 */
-            @Override
-            public View getView(int p, View recycled, ViewGroup parent) {
-                return color(super.getView(p, recycled, parent));
-            }
-
-            /** 创建或复用下拉选择器的当前项或展开项视图。 */
-            @Override
-            public View getDropDownView(int p, View recycled, ViewGroup parent) {
-                return color(super.getDropDownView(p, recycled, parent));
-            }
-        };
+        ArrayAdapter<T> adapter = new ArrayAdapter<>(this, R.layout.item_spinner, items);
+        adapter.setDropDownViewResource(R.layout.item_spinner_dropdown);
+        return adapter;
     }
 
     /** 将 dp 尺寸按设备密度转换为实际像素。 */

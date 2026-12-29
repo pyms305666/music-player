@@ -11,6 +11,7 @@ import app.musicplayer.android.data.AndroidMusicDatabase;
 import app.musicplayer.android.data.TrackEntry;
 import app.musicplayer.model.Lyrics;
 import app.musicplayer.model.LyricsLookupResult;
+import app.musicplayer.model.OnlineLyricsResult;
 import app.musicplayer.model.Track;
 
 import org.junit.*;
@@ -118,6 +119,43 @@ public class AndroidLyricsControllerTest {
             while (!ui.isEmpty()) ui.remove().run();
             assertFalse(displayed.stream().anyMatch(value -> value.source().equals("after-close")));
         }
+    }
+
+    /** 手选完成后再交付自动查词、补图结果，回读 SQLite 和重新加载的歌词都应保留手选版本。 */
+    @Test
+    public void manualSelectionWinsAgainstLateLyricsAndArtwork() throws Exception {
+        TrackEntry entry = entry("chosen.mp3");
+        var online = new CompletableFuture<LyricsLookupResult>();
+        var artwork = new CompletableFuture<String>();
+        var displayed = new ArrayList<Lyrics>();
+        var chosen = new OnlineLyricsResult("手选", "[00:01]new", "https://test.invalid/new.jpg", 1);
+        database.saveLyrics(entry, Lyrics.empty("old"), null);
+        try (var controller = new AndroidLyricsController(
+                database, (track, duration) -> online, track -> artwork,
+                Runnable::run, Runnable::run, () -> 1000,
+                new AndroidLyricsController.Callbacks(
+                        ignored -> {}, displayed::add, ignored -> {}, ignored -> {}))) {
+            controller.load(entry); // 缓存缺图，触发补图。
+            controller.refresh(entry);
+            controller.applyCandidate(entry, chosen);
+            artwork.complete("https://test.invalid/old.jpg");
+            online.complete(LyricsLookupResult.lyricsOnly(Lyrics.empty("automatic")));
+            assertEquals(chosen.rawLyrics(), database.loadLyrics(entry).rawText());
+            assertEquals(chosen.artworkUrl(), database.loadLyrics(entry).artworkUrl());
+            controller.load(entry);
+            assertEquals(chosen.rawLyrics(), displayed.get(displayed.size() - 1).rawText());
+        }
+    }
+
+    /** 正常补图只补一次，不改动歌词或替换已有的有效封面。 */
+    @Test
+    public void artworkOnlyFillsMissingColumn() throws Exception {
+        TrackEntry entry = entry("art.mp3");
+        database.saveLyrics(entry, Lyrics.empty("existing"), null);
+        assertTrue(database.fillMissingArtwork(entry, "https://test.invalid/first.jpg"));
+        assertFalse(database.fillMissingArtwork(entry, "https://test.invalid/second.jpg"));
+        assertEquals("existing", database.loadLyrics(entry).rawText());
+        assertEquals("https://test.invalid/first.jpg", database.loadLyrics(entry).artworkUrl());
     }
 
     /** 创建 FILE 歌曲，仅用于本用例数据库和旁车规则。 */

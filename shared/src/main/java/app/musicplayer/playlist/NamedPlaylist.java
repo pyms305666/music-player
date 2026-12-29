@@ -122,15 +122,18 @@ public record NamedPlaylist(
                     userSelectedVersion && info != null);
         }
 
-        /** 保存用户选择的歌曲版本，以供后续下载。 */
+        /**
+         * 为用户确认的版本创建待下载条目。原路径只能证明旧录音可用，不能直接沿用 READY。
+         * 查重明确复用文件或新版本发布成功后再调用 local。原条目和磁盘文件均未修改，取消时可直接丢弃新条目。
+         */
         public Entry selectVersion(OnlineTrackInfo info) {
             return new Entry(
                     id,
                     track,
                     durationMillis,
-                    location,
-                    state,
-                    message,
+                    "",
+                    State.MISSING,
+                    "",
                     java.util.Objects.requireNonNull(info),
                     true);
         }
